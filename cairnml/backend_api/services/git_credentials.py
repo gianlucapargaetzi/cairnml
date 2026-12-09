@@ -15,7 +15,7 @@ from cairnml.backend_api.session import (
 
 class DeleteRequest(Request):
     """
-    Delete the Git credential stored for a host and path prefix.
+    Delete the company Git token created for a host and path prefix, and the assignments of it.
 
     :param host:
     :type host: str
@@ -164,7 +164,7 @@ class GetAllResponse(Response):
 
 class SetRequest(Request):
     """
-    Store the Git credential for a host, or for a path prefix on it (replacing the one stored before). The secret is encrypted at rest and is never returned by any call. For a repository, the entry with the longest matching path prefix is used.
+    Create a company Git token (username and secret) for a host, or for a path prefix on it, replacing the one stored before for the same host and path. The host and path only label what the token is for: nothing picks the token by them. Every user may then assign it to their own repositories, and it reads a repository only when it is assigned. The secret is encrypted at rest and is never returned by any call.
 
     :param host:
     :type host: str
