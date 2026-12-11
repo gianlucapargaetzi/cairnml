@@ -70,6 +70,9 @@ def test_a_request_with_fields_sends_only_those_fields():
         "repository": "o/r",
         "level": "read",
     }
+    assert services.datachunks.DatasetCredentialsRequest(
+        level="read", repository="o/r", address="https://github.zhaw.ch/o/r"
+    ).to_dict() == {"level": "read", "repository": "o/r", "address": "https://github.zhaw.ch/o/r"}
 
 
 # Hand-written callers: the bodies they send, pinned before they are built from the generated classes.
@@ -255,8 +258,8 @@ def test_the_storage_keys_request_sends_the_repository_and_the_level():
 
 def test_the_git_token_request_of_a_job_sends_the_task_and_the_repository(monkeypatch):
     monkeypatch.setenv("CAIRNML_JOB_TOKEN", "job")
-    session = FakeSession({"token": "tok"})
-    assert credentials.fetch_git_token("owner/name", "task-1", session=session) == "tok"
+    session = FakeSession({"token": "tok", "username": "svc"})
+    assert credentials.fetch_git_token("owner/name", "task-1", session=session) == ("tok", "svc")
     assert session.body == {"task": "task-1", "repository": "owner/name"}
 
 
@@ -273,8 +276,8 @@ def test_the_credential_list_sends_an_empty_body():
 
 
 def test_a_person_git_token_sends_the_reference_and_the_level():
-    session = FakeSession({"token": "tok"})
-    assert credentials.fetch_person_git_token("https://github.com/o/r", "read", session=session) == "tok"
+    session = FakeSession({"token": "tok", "username": "svc"})
+    assert credentials.fetch_person_git_token("https://github.com/o/r", "read", session=session) == ("tok", "svc")
     assert session.body == {"ref": "https://github.com/o/r", "level": "read"}
 
 

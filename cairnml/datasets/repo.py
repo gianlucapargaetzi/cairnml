@@ -12,7 +12,7 @@ footprint check.
 """
 
 import json
-import re
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -21,7 +21,8 @@ from ..version import __version__
 from . import footprint, process
 from .cache import DatasetCache
 from .check import run_check
-from ._shared import git_token, on_github
+from ._shared import git_token
+from .address import RepoAddress, parse
 from .credentials import (
     StorageKeys,
     fetch_person_git_token,
@@ -62,31 +63,45 @@ jobs:
 """
 
 
-def github_name(url: str) -> Optional[str]:
-    """owner/name of a repository URL, from either the https or the ssh form."""
-    match = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url.strip())
-    return match.group(1) if match else None
+def _gh_host_and_name(name: str) -> Tuple[Optional[str], str]:
+    """(host, owner/name) of the name given to create: ``HOST/OWNER/NAME`` names the host (its first part has a dot),
+    ``OWNER/NAME`` (or a bare name) leaves the host to the GitHub command line's default."""
+    parts = name.strip().split("/")
+    if len(parts) == 3 and "." in parts[0]:
+        return parts[0].lower(), "/".join(parts[1:])
+    return None, name.strip()
 
 
 def create_repository(name: str, private: bool = True) -> str:
-    """Create an empty repository on GitHub, through the GitHub command line, and return its address for git.
+    """Create an empty repository through the GitHub command line, and return its address for git.
 
-    The GitHub login of the command line is used; nothing is stored by this tool.
+    ``name`` is ``OWNER/NAME`` on the host the command line uses by default, or ``HOST/OWNER/NAME`` for another host
+    (for example a GitHub Enterprise server): ``gh`` then runs with ``GH_HOST=HOST``. The login of the command line is
+    used for the creation itself; nothing is stored by this tool.
     """
     if shutil.which("gh") is None:
         raise DatasetError(
             "the GitHub command line (gh) is not installed: install it from https://cli.github.com and run gh auth login"
         )
+    host, short = _gh_host_and_name(name)
+    env = {**os.environ, "GH_HOST": host} if host else None
     try:
-        made = process.run(["gh", "repo", "create", name, "--private" if private else "--public"])
+        made = process.run(["gh", "repo", "create", short, "--private" if private else "--public"], env=env)
     except process.CommandTimeout as exc:
         raise DatasetError(str(exc)) from None
     if made.returncode != 0:
-        raise DatasetError(f"gh repo create {name} failed: {(made.stderr or made.stdout).strip()}")
+        login = f" (gh auth login --hostname {host})" if host else ""
+        raise DatasetError(f"gh repo create {short} failed{login}: {(made.stderr or made.stdout).strip()}")
     lines = made.stdout.strip().splitlines()
     url = lines[-1].strip() if lines else ""
-    if not url.startswith("https://github.com/"):
-        raise DatasetError(f"gh repo create {name} did not print the address of the repository: {url!r}")
+    made_at = parse(url) if url.startswith("https://") else None
+    wanted = short.lower()
+    if (
+        made_at is None
+        or (host and made_at.host != host)
+        or not (made_at.path.lower() == wanted or made_at.path.lower().endswith("/" + wanted))
+    ):
+        raise DatasetError(f"gh repo create {short} did not print the address of the repository: {url!r}")
     return url + ".git"
 
 
@@ -232,21 +247,21 @@ class DatasetRepo:
             )
         if lfs and not self.git.lfs_available():
             raise DatasetError("git lfs is not installed: install it from https://git-lfs.com and run remote add again")
-        name = github_name(url)
+        address = parse(url)
         storage = "lfs" if lfs else "s3"
         keys = None
         if storage == "s3" and storage_url is None:
-            if not name:
-                raise DatasetError(f"cannot read the repository name from {url}")
+            if address is None:
+                raise DatasetError(f"cannot read the repository address from {url}")
         register(url, credential)
         if storage == "s3" and storage_url is None:
-            keys = self._keys(repository=name, level="read_write")
+            keys = self._keys(repository=address.owner_and_name, address=url, level="read_write")
 
         self.git.run("remote", "add", "origin", url)
         if lfs:
             self.git.lfs("install", "--local")
             self._write_attributes()
-            where = f"the GitHub LFS of {name or url}"
+            where = f"the GitHub LFS of {address.path if address else url}"
             added = [footprint.ATTRIBUTES_FILE]
         else:
             endpoint = region = None
@@ -494,8 +509,8 @@ class DatasetRepo:
             self.dvc.push()
 
         branch = self.git.branch()
-        heads = self.git.remote_heads()
-        default = self.git.default_branch() if heads else branch
+        heads = pusher.remote_heads()
+        default = pusher.default_branch() if heads else branch
         if heads and branch == default:
             target = f"incoming/{head[:10]}"
             pusher.push_to(target)
@@ -504,13 +519,15 @@ class DatasetRepo:
         return {"commit": head, "branch": branch, "pull_request": None, "problem": None, "auto_merge": None}
 
     def _push_git(self) -> Git:
-        """The git that publishes the commit and its LFS objects to origin. On GitHub the token is the server's, at
-        read_write, for this repository only: the server gives it for the level the person holds on the dataset, and
-        refuses otherwise. A public repository or another host has no such token, and the person's own git login is
-        used."""
-        origin = self.git.remote_url() or ""
-        token = git_token(origin, "read_write") if on_github(origin) else None
-        return Git(self.path, token=token)
+        """The git that publishes the commit and its LFS objects to origin. The token is the server's, at read_write, for
+        this repository only, on any host: the server gives it for the level the person holds on the dataset, and refuses
+        otherwise. The person's own git login is never used."""
+        token = git_token(self.git.remote_url() or "", "read_write")
+        return Git(
+            self.path,
+            token=token.token if token else None,
+            username=token.username if token else None,
+        )
 
     def _open_pull_request(self, branch: str, base: str) -> Dict[str, Any]:
         """Open a pull request and ask for auto-merge, through the GitHub command line.
@@ -521,12 +538,15 @@ class DatasetRepo:
         none = {"pull_request": None, "auto_merge": None}
         if shutil.which("gh") is None:
             return {**none, "problem": "the GitHub command line (gh) is not installed"}
+        env = self._gh_env()
         try:
-            made = process.run(["gh", "pr", "create", "--base", base, "--head", branch, "--fill"], cwd=str(self.path))
+            made = process.run(
+                ["gh", "pr", "create", "--base", base, "--head", branch, "--fill"], cwd=str(self.path), env=env
+            )
             if made.returncode != 0:
                 return {**none, "problem": (made.stderr or made.stdout).strip() or "gh pr create failed"}
             url = (made.stdout.strip().splitlines() or [None])[-1]
-            merge = process.run(["gh", "pr", "merge", "--auto", "--merge", branch], cwd=str(self.path))
+            merge = process.run(["gh", "pr", "merge", "--auto", "--merge", branch], cwd=str(self.path), env=env)
         except process.CommandTimeout as exc:
             return {**none, "problem": str(exc)}
         if merge.returncode != 0:
@@ -537,9 +557,24 @@ class DatasetRepo:
             }
         return {"pull_request": url, "auto_merge": True, "problem": None}
 
+    def _origin(self) -> Optional[RepoAddress]:
+        """The address of origin, on whatever host it is."""
+        return parse(self.git.remote_url() or "")
+
+    def _gh_env(self) -> Optional[Dict[str, str]]:
+        """The environment for a gh command about origin: the host of origin, since gh would use its default host."""
+        origin = self._origin()
+        return {**os.environ, "GH_HOST": origin.host} if origin else None
+
     def compare_url(self, branch: str) -> Optional[str]:
-        name = github_name(self.git.remote_url() or "")
-        return f"https://github.com/{name}/compare/{self.git.default_branch()}...{branch}?expand=1" if name else None
+        origin = self._origin()
+        if origin is None:
+            return None
+        try:
+            default = self._reader(origin).default_branch()
+        except DatasetError:  # the server refused a token: the usual name stands in, as when origin cannot be read
+            default = "main"
+        return f"{origin.url}/compare/{default}...{branch}?expand=1"
 
     # doctor
 
@@ -558,12 +593,13 @@ class DatasetRepo:
         if not self.git.is_repo():
             check("repository", False, "not a git repository: run cairnml dataset init")
             return checks
-        repo = github_name(self.git.remote_url() or "")
-        if not repo:
+        origin = self._origin()
+        if origin is None:
             check("origin", False, "no GitHub origin: run cairnml dataset remote add <url>")
             return checks
-        check("origin", True, f"origin is {repo}")
-        ok, message = self._app_installed(repo, list_datasets or fetch_repository_list)
+        repo, host = origin.path, origin.host
+        check("origin", True, f"origin is {repo} on {host}")
+        ok, message = self._app_installed(origin, list_datasets or fetch_repository_list)
         check("App installed", ok, message)
 
         storage = self.storage()
@@ -600,13 +636,18 @@ class DatasetRepo:
             else "missing or from another version: run cairnml dataset check, then commit the change",
         )
 
-        heads, unreadable = self.git.remote_heads_or_error()
+        try:
+            reader = self._reader(origin)
+        except DatasetError as exc:
+            check("default branch", False, f"cannot read origin: {exc}")
+            return checks
+        heads, unreadable = reader.remote_heads_or_error()
         if unreadable:
             check(
                 "default branch",
                 False,
-                f"cannot read origin: {unreadable}. Next: sign in to git for github.com, for example gh auth login, "
-                "then run doctor again",
+                f"cannot read origin: {unreadable}. Next: assign a credential that can read it to the repository "
+                f"(cairnml repository assign {origin.url} <credential>), then run doctor again",
             )
             return checks
         if not heads:
@@ -617,7 +658,7 @@ class DatasetRepo:
                 "protect it after that and run doctor again",
             )
             return checks
-        default = self.git.default_branch()
+        default = reader.default_branch()
         if shutil.which("gh") is None:
             check(
                 "GitHub command line",
@@ -628,21 +669,21 @@ class DatasetRepo:
             check(
                 "branch protection",
                 None,
-                f"cannot be read without gh: check {default} at https://github.com/{repo}/settings/branches",
+                f"cannot be read without gh: check {default} at {origin.url}/settings/branches",
             )
             return checks
         check("GitHub command line", True, "gh is installed")
         try:
-            login = process.run(["gh", "auth", "status"], cwd=str(self.path))
+            login = process.run(["gh", "auth", "status", "--hostname", host], cwd=str(self.path))
         except process.CommandTimeout as exc:
             check("GitHub login", None, str(exc))
             return checks
         if login.returncode != 0:
-            check("GitHub login", False, "gh is not logged in: run gh auth login")
+            check("GitHub login", False, f"gh is not logged in to {host}: run gh auth login --hostname {host}")
             return checks
-        check("GitHub login", True, "gh is logged in")
+        check("GitHub login", True, f"gh is logged in to {host}")
 
-        settings, why = self._gh_api(f"repos/{repo}")
+        settings, why = self._gh_api(host, f"repos/{repo}")
         if settings is None:
             check("auto-merge", None, f"could not read the repository settings: {why}")
         elif settings.get("allow_auto_merge"):
@@ -651,15 +692,15 @@ class DatasetRepo:
             check(
                 "auto-merge",
                 False,
-                f"auto-merge is off: switch on 'Allow auto-merge' at https://github.com/{repo}/settings",
+                f"auto-merge is off: switch on 'Allow auto-merge' at {origin.url}/settings",
             )
 
-        protection, why = self._gh_api(f"repos/{repo}/branches/{default}/protection")
+        protection, why = self._gh_api(host, f"repos/{repo}/branches/{default}/protection")
         if protection is None and "Branch not protected" in why:
             check(
                 "branch protection",
                 False,
-                f"{default} is not protected. At https://github.com/{repo}/settings/"
+                f"{default} is not protected. At {origin.url}/settings/"
                 f"branches require pull requests, block force pushes and deletions. "
                 "cairnml dataset create sets this up (it needs administration rights)",
             )
@@ -671,7 +712,7 @@ class DatasetRepo:
                 check(
                     "branch protection",
                     False,
-                    f"{default}: " + "; ".join(problems) + f" (see https://github.com/{repo}/settings/branches)",
+                    f"{default}: " + "; ".join(problems) + f" (see {origin.url}/settings/branches)",
                 )
             else:
                 check(
@@ -680,10 +721,12 @@ class DatasetRepo:
         return checks
 
     def _app_installed(
-        self, repo: str, list_repositories: Callable[[], List[Dict[str, Any]]]
+        self, origin: RepoAddress, list_repositories: Callable[[], List[Dict[str, Any]]]
     ) -> Tuple[Optional[bool], str]:
         """Whether the server lists the repository as a dataset you can read (repositories.get_all): how you read it is not
-        "not readable". The server's records are read, not changed."""
+        "not readable". The repository is matched by host and path: the same path on another host is another repository.
+        The server's records are read, not changed."""
+        repo = origin.path
         try:
             rows = list_repositories()
         except DatasetError:
@@ -691,22 +734,34 @@ class DatasetRepo:
         found = [
             item
             for item in rows
-            if "dataset" in (item.get("roles") or []) and str(item.get("path", "")).lower() == repo.lower()
+            if "dataset" in (item.get("roles") or [])
+            and RepoAddress(host=str(item.get("host", "")).lower(), path=str(item.get("path", ""))).key == origin.key
         ]
         if not found:
             return False, (
-                f"the server does not list {repo} as a dataset: list it with cairnml repository add, or in the web "
-                "app under Repositories and Datasets"
+                f"the server does not list {repo} on {origin.host} as a dataset: list it with cairnml repository add, "
+                "or in the web app under Repositories and Datasets"
             )
         access = found[0].get("access") or {}
         if access.get("state") in ("unreachable",):
             return False, f"the server lists {repo} but cannot read it: {access.get('message') or 'no access'}"
         return True, f"the server lists {repo} as a dataset you can read"
 
-    def _gh_api(self, path: str) -> Tuple[Optional[Dict[str, Any]], str]:
-        """The JSON answer of one GitHub API call through gh, or None and why it failed."""
+    def _reader(self, origin: RepoAddress) -> Git:
+        """A git that reads origin with the token the server issues for it (none when it needs none or the person is not
+        signed in), never with the person's own login. Raises DatasetError with the server's reason when it refuses."""
+        token = git_token(origin.url, "read")
+        return Git(
+            self.path,
+            token=token.token if token else None,
+            username=token.username if token else None,
+        )
+
+    def _gh_api(self, host: str, path: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """The JSON answer of one GitHub API call through gh, on ``host`` (gh does not take the host from the working
+        folder), or None and why it failed."""
         try:
-            result = process.run(["gh", "api", path], cwd=str(self.path))
+            result = process.run(["gh", "api", "--hostname", host, path], cwd=str(self.path))
         except process.CommandTimeout as exc:
             return None, str(exc)
         if result.returncode != 0:
@@ -722,14 +777,25 @@ class DatasetRepo:
         Returns ``ok`` and ``problem`` (why the protection was not set, or None). It never raises: create reports
         the problem and carries on.
         """
-        name = github_name(self.git.remote_url() or "")
-        if not name:
+        origin = self._origin()
+        if origin is None:
             return {"ok": False, "problem": "origin is not a GitHub repository, so there is no branch to protect"}
+        name = origin.path
         if shutil.which("gh") is None:
             return {"ok": False, "problem": "the GitHub command line (gh) is not installed"}
         try:
             made = process.run(
-                ["gh", "api", "-X", "PUT", f"repos/{name}/branches/{DEFAULT_BRANCH}/protection", "--input", "-"],
+                [
+                    "gh",
+                    "api",
+                    "--hostname",
+                    origin.host,
+                    "-X",
+                    "PUT",
+                    f"repos/{name}/branches/{DEFAULT_BRANCH}/protection",
+                    "--input",
+                    "-",
+                ],
                 cwd=str(self.path),
                 stdin=json.dumps(protection_body()),
             )
@@ -749,10 +815,10 @@ class DatasetRepo:
         url = self.dvc.remote_url()
         if url and url.startswith("s3://"):
             origin = self.git.remote_url() or ""
-            name = github_name(origin)
-            if not name:
-                raise DatasetError(f"cannot read the repository name from {origin}")
-            keys = self._keys(repository=name, level="read_write")
+            address = parse(origin)
+            if address is None:
+                raise DatasetError(f"cannot read the repository address from {origin}")
+            keys = self._keys(repository=address.owner_and_name, address=origin, level="read_write")
             self.dvc.set_credentials(keys.access_key, keys.secret_key, keys.session_token)
 
     def _require_setup(self) -> None:

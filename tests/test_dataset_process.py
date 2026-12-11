@@ -62,9 +62,12 @@ def test_the_token_is_added_after_git_settings_that_are_already_in_the_environme
     assert env["GIT_CONFIG_VALUE_0"] == "kept" and env["GIT_CONFIG_KEY_1"] == "http.extraheader"
 
 
-def test_without_a_token_git_gets_no_extra_settings(monkeypatch):
+def test_without_a_token_git_gets_no_authorization_and_the_persons_credential_helpers_are_off(monkeypatch):
     monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
-    assert "GIT_CONFIG_COUNT" not in _env(None)
+    env = _env(None)
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("credential.helper", "")
+    assert not any("Authorization" in value for key, value in env.items() if key.startswith("GIT_CONFIG_VALUE_"))
 
 
 def _fake_gh(tmp_path, monkeypatch, create=(0, "https://github.com/acme/cars/pull/7", ""), merge=(0, "", "")):

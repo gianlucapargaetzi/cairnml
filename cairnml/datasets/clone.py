@@ -37,10 +37,11 @@ def clone_dataset(reference: str, path: Optional[str] = None, commit: Optional[s
     if target.exists() and any(target.iterdir()):
         raise DatasetError(f"{target} exists and is not empty: choose another folder")
     target.parent.mkdir(parents=True, exist_ok=True)
-    token = answer.get("token")
+    # the server's token, sent with the user name it names; the person's own login is not used
+    env = _env(answer.get("token"), answer.get("username"))
     try:
         result = process.run(
-            ["git", "clone", "-q", repository, str(target)], env=_env(token), timeout=process.transfer_timeout()
+            ["git", "clone", "-q", repository, str(target)], env=env, timeout=process.transfer_timeout()
         )
     except FileNotFoundError:
         raise DatasetError("git is not installed") from None

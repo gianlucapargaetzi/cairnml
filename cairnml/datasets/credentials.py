@@ -3,10 +3,10 @@
 import os
 from dataclasses import dataclass, field
 import re
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from .errors import DatasetError
-from ..backend_api.services import datachunks, devices, repositories, user_access
+from ..backend_api.services import datachunks, devices, git_credentials, repositories, user_access
 from ..backend_api.session.defs import MissingConfigError
 from ..backend_api.session.session import NotSignedInError
 from ..backend_config.errors import ConfigurationError
@@ -18,11 +18,28 @@ class StorageKeys:
     region: str
     bucket: str
     prefix: str
-    """ the bucket path of the dataset, bucket name first (dataset/<company>/<owner>/<name>): the remote is s3:// + this """
+    """ the bucket path, bucket name first (dataset/<company>/@<host>/<owner>/<name>): the remote is s3:// + this """
     access_key: str
     secret_key: str = field(repr=False)
     session_token: str = field(repr=False)
     expires_at: str
+
+
+class GitToken(NamedTuple):
+    """A Git token the server issued, with the user name it names for it (None when it names none)."""
+
+    token: str
+    username: Optional[str] = None
+
+
+class NoLoginError(DatasetError):
+    """The person is not signed in to CairnML (or this machine is not set up to sign in), so the server cannot be asked."""
+
+
+def _git_token_of(data: Optional[dict]) -> Optional[GitToken]:
+    """The token and user name of a server answer; None when the answer holds no token (a repository that needs none)."""
+    data = data or {}
+    return GitToken(data["token"], data.get("username") or None) if data.get("token") else None
 
 
 def _reason(result) -> str:
@@ -40,10 +57,15 @@ def _session(session=None):
     return Task._get_default_session()
 
 
-def fetch_storage_keys(repository: str, level: str, session=None) -> StorageKeys:
+def fetch_storage_keys(
+    repository: Optional[str], level: str, session=None, address: Optional[str] = None
+) -> StorageKeys:
     """Short-lived keys for one dataset's prefix in the bucket, at ``level`` (``read`` or ``read_write``). They work
-    for DVC on that prefix only, and expire on their own. ``repository`` is owner/name on GitHub."""
-    result = _session(session).send(datachunks.DatasetCredentialsRequest(repository=repository, level=level))
+    for DVC on that prefix only, and expire on their own. ``address`` is the full address of the dataset repository, on
+    any host and in any spelling (the prefix of the keys has its host in it); ``repository`` is its ``owner/name``, which
+    the server uses only when it gets no address."""
+    request = datachunks.DatasetCredentialsRequest(level=level, repository=repository or None, address=address or None)
+    result = _session(session).send(request)
     if not result.ok():
         raise DatasetError(f"the server refused the storage keys for datasets: {_reason(result)}")
     data = result.response_data or {}
@@ -58,14 +80,15 @@ def running_as_job() -> bool:
     return bool(os.environ.get("CAIRNML_JOB_TOKEN") or os.environ.get("CAIRNML_JOB_TOKEN_FILE"))
 
 
-def fetch_git_token(repository: str, task_id: str, session=None) -> Optional[str]:
-    """A read-only GitHub token for one dataset repository, for a job. None when this is not a job."""
+def fetch_git_token(repository: str, task_id: str, session=None) -> Optional[GitToken]:
+    """A read-only Git token (with its user name) for one dataset repository, for a job. None when this is not a job, or
+    when the repository needs no token."""
     if not running_as_job():
         return None
     result = _session(session).send(devices.GitTokenRequest(task=task_id, repository=repository))
     if not result.ok():
         raise DatasetError(f"the server refused a token for {repository}: {_reason(result)}")
-    return (result.response_data or {}).get("token")
+    return _git_token_of(result.response_data)
 
 
 LOGIN_HINT_FOR_TOKENS = (
@@ -91,17 +114,19 @@ def _person_request(session, request):
     try:
         return _session(session).send(request)
     except Exception as exc:
-        raise DatasetError(_could_not_ask(exc, "", LOGIN_HINT_FOR_TOKENS)) from exc
+        error = NoLoginError if _not_signed_in(exc) else DatasetError
+        raise error(_could_not_ask(exc, "", LOGIN_HINT_FOR_TOKENS)) from exc
 
 
-def fetch_person_git_token(repository: str, level: str, session=None) -> Optional[str]:
-    """A token for one repository, for a person's machine, at ``level`` (``read`` or ``read_write``), from the server
-    (repositories.git_token). The server gives read to anyone who sees the repository and write to its owner. None for a
-    repository the host clones without a credential. ``repository`` is the repository URL."""
+def fetch_person_git_token(repository: str, level: str, session=None) -> Optional[GitToken]:
+    """A token (with its user name) for one repository, for a person's machine, at ``level`` (``read`` or ``read_write``),
+    from the server (repositories.git_token), on any host. The server gives read to anyone who sees the repository and
+    write to its owner. None for a repository the host clones without a credential. ``repository`` is the repository URL.
+    Raises NoLoginError when the person is not signed in, and DatasetError with the server's reason when it refuses."""
     result = _person_request(session, repositories.GitTokenRequest(level=level, ref=repository))
     if not result.ok():
         raise DatasetError(f"the server refused a token for {repository}: {_reason(result)}")
-    return (result.response_data or {}).get("token")
+    return _git_token_of(result.response_data)
 
 
 def _row(result, what: str) -> dict:
@@ -213,6 +238,17 @@ def list_credentials(session=None) -> list:
     if not result.ok():
         raise DatasetError(f"the server did not list the credentials: {_reason(result)}")
     return (result.response_data or {}).get("credentials") or []
+
+
+def add_company_token(host: str, username: str, secret: str, path: Optional[str] = None, session=None) -> None:
+    """Creates a company Git token credential (git_credentials.set; the admin only): a user name and a secret for ``host``,
+    and optionally a ``path`` prefix on it. Host and path only label what the token is for: every user may then assign it to
+    their own repositories, and nothing picks it by host. The secret is stored encrypted and never returned."""
+    result = _person_request(
+        session, git_credentials.SetRequest(host=host, username=username, secret=secret, path=path or None)
+    )
+    if not result.ok():
+        raise DatasetError(f"the server refused to store the Git token for {host}: {_reason(result)}")
 
 
 def fetch_repository_list(session=None) -> list:

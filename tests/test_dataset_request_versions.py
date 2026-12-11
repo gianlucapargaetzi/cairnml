@@ -80,6 +80,8 @@ def _operations(session):
          "repositories", "get_all"),
         ("clone_answer", lambda: clone_module._clone_answer("https://github.com/a/b", None, session=session),
          "repositories", "clone"),
+        ("add_company_token", lambda: credentials.add_company_token("git.example.org", "svc", "secret", session=session),
+         "git_credentials", "set"),
     ]
 
 
@@ -98,6 +100,7 @@ def _operations(session):
     ("list_credentials", "user_access", "get_all"),
     ("fetch_repository_list", "repositories", "get_all"),
     ("clone_answer", "repositories", "clone"),
+    ("add_company_token", "git_credentials", "set"),
 ])
 def test_a_request_is_built_from_its_generated_class(name, service, action):
     session = RecordingSession()

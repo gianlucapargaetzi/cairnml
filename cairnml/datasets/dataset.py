@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
 from . import footprint
+from .address import parse
 from ._shared import default_alias, git_token, mirror, record, resolve_commit
 from .cache import DatasetCache
 from .credentials import fetch_storage_keys, resolve_dataset
 from .dvcutil import Dvc
 from .errors import DatasetError
 from .gitutil import Git
-from .repo import DATA_DIR, DVC_FILE, github_name
+from .repo import DATA_DIR, DVC_FILE
 
 if TYPE_CHECKING:
     from .external import ExternalDataset
@@ -46,12 +47,8 @@ def _storage_of(checkout: Path) -> str:
 
 
 def _is_address(reference: str) -> bool:
-    # an address starts with its host: "github.com/owner/name", not a name that merely contains "github.com"
-    return (
-        "://" in reference
-        or reference.startswith("git@")
-        or reference.lower().startswith(("github.com/", "www.github.com/"))
-    )
+    # an address has a scheme, is the scp form, or starts with its host ("github.zhaw.ch/owner/name"): not a name
+    return "://" in reference or reference.startswith("git@") or parse(reference) is not None
 
 
 def _resolve_reference(reference: str):
@@ -71,7 +68,9 @@ def _resolve_reference(reference: str):
         raise DatasetError(f"no dataset {reference} that you can see")
     if "dataset" not in (found.get("roles") or []):
         raise DatasetError(f"{reference} is not a repository dataset: read it with get_external")
-    repo = reference if _is_address(reference) else found.get("url") or f"https://github.com/{found['path']}"
+    repo = reference if _is_address(reference) else found.get("url")
+    if not repo:
+        raise DatasetError(f"the server gave no address for {reference}")
     return repo, found.get("id"), found.get("reference") or None
 
 
@@ -160,10 +159,10 @@ class Dataset:
             dvc.set_cache(cache.dvc_dir)
             url = dvc.remote_url()
             if url and url.startswith("s3://"):
-                name = github_name(repo)
-                if not name:
-                    raise DatasetError(f"cannot read the repository name from {repo}")
-                keys = fetch_storage_keys(repository=name, level="read")
+                address = parse(repo)
+                if address is None:
+                    raise DatasetError(f"cannot read the repository address from {repo}")
+                keys = fetch_storage_keys(repository=address.owner_and_name, address=repo, level="read")
                 dvc.set_credentials(keys.access_key, keys.secret_key, keys.session_token)
             if (checkout / DVC_FILE).exists():
                 try:

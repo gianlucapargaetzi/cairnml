@@ -30,7 +30,6 @@ READ_AS = {
     "assigned": "credential",
     "none_needed": "none needed",
     "anonymous": "public",
-    "company": "company app",
     "unknown": "unknown",
     "unreachable": "not readable",
 }

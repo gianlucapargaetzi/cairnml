@@ -12,6 +12,7 @@ import pytest
 from cairnml.backend_api.session.callresult import CallResult
 from cairnml.backend_api.session.response import ResponseMeta
 from cairnml.cli.dataset import __main__ as dataset_cli
+from cairnml.datasets.credentials import GitToken
 from cairnml.datasets import Dataset, DatasetCache, DatasetError, DatasetRepo, SampleWriter, footprint
 from cairnml.backend_api.session.defs import MissingConfigError
 from cairnml.backend_api.session.session import LoginError, NotSignedInError
@@ -89,6 +90,25 @@ def linked(work, origin):
     """The work repository with its origin set, and no dataset set up in it yet."""
     subprocess.run(["git", "-C", str(work), "remote", "add", "origin", str(origin)], check=True)
     return work
+
+
+GITHUB_ORIGIN = "https://github.com/acme/cars.git"
+
+
+def reach_through(monkeypatch, tmp_path: Path, host: str = "github.com") -> None:
+    """Git reaches ``https://<host>/...`` through the local server folder (insteadOf), so an origin can carry the address
+    of a hosted repository and the test still runs offline."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{tmp_path / 'server'}/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"https://{host}/")
+
+
+@pytest.fixture
+def hosted(tmp_path, linked, monkeypatch):
+    """The work repository whose origin is the address of acme/cars on github.com, reached through the local bare one."""
+    reach_through(monkeypatch, tmp_path)
+    subprocess.run(["git", "-C", str(linked), "remote", "set-url", "origin", GITHUB_ORIGIN], check=True)
+    return linked
 
 
 def connect(repo: DatasetRepo, origin: Path, storage: Path, **init_kwargs) -> None:
@@ -447,9 +467,9 @@ def test_a_public_repository_is_read_without_any_credential(first, origin, tmp_p
     asked = []
     real_env = gitutil._env
 
-    def recording_env(token=None):
+    def recording_env(token=None, *args, **kwargs):
         seen.append(token)
-        return real_env(token)
+        return real_env(token, *args, **kwargs)
 
     class Session:
         def send(self, req_obj, headers=None):
@@ -503,8 +523,8 @@ def checks_by_name(repo, list_datasets=unreachable_server):
     return {item['check']: item for item in repo.doctor(list_datasets=list_datasets)}
 
 
-def test_doctor_lists_what_is_missing_before_the_set_up(linked):
-    checks = checks_by_name(DatasetRepo(linked))
+def test_doctor_lists_what_is_missing_before_the_set_up(hosted):
+    checks = checks_by_name(DatasetRepo(hosted))
     assert checks['origin']['ok'] is True
     assert checks['set-up']['ok'] is False and 'init' in checks['set-up']['message']
     assert checks['verify script']['ok'] is False
@@ -531,12 +551,12 @@ def test_doctor_says_a_repository_it_cannot_read(work, tmp_path, monkeypatch):
     default = checks_by_name(DatasetRepo(work))["default branch"]
     assert default["ok"] is False
     assert "cannot read origin" in default["message"]
-    assert "sign in" in default["message"] and "gh auth login" in default["message"]
+    assert "assign a credential" in default["message"] and "cairnml repository assign" in default["message"]
     assert "the repository is empty" not in default["message"]
 
 
-def test_doctor_says_an_empty_repository_is_empty(linked):
-    default = checks_by_name(DatasetRepo(linked))["default branch"]
+def test_doctor_says_an_empty_repository_is_empty(hosted):
+    default = checks_by_name(DatasetRepo(hosted))["default branch"]
     assert default["ok"] is None
     assert default["message"].startswith("the repository is empty: the first push creates its default branch")
 
@@ -550,7 +570,9 @@ def test_doctor_command_fails_on_an_unreadable_repository(work, tmp_path, monkey
     assert "Nothing failed." not in out
 
 
-def test_doctor_finds_a_set_up_repository_and_names_a_missing_gh(first, work, monkeypatch):
+def test_doctor_finds_a_set_up_repository_and_names_a_missing_gh(first, work, tmp_path, monkeypatch):
+    reach_through(monkeypatch, tmp_path)
+    subprocess.run(["git", "-C", str(work), "remote", "set-url", "origin", GITHUB_ORIGIN], check=True)
     monkeypatch.setattr('cairnml.datasets.repo.shutil.which', lambda name: None)
     checks = checks_by_name(DatasetRepo(work))
     assert checks['set-up']['ok'] is True
@@ -564,32 +586,49 @@ def listed_row(path, state="assigned", message="", roles=("dataset",)):
     return {"path": path, "host": "github.com", "roles": list(roles), "access": {"state": state, "message": message}}
 
 
-def test_the_app_is_found_on_a_listed_repository(linked):
-    # The origin is .../acme/cars.git, so the repository is acme/cars; the server's spelling may differ in case
-    check = checks_by_name(DatasetRepo(linked), served([listed_row("Acme/Cars")]))["App installed"]
+def test_the_app_is_found_on_a_listed_repository(hosted):
+    # The origin is https://github.com/acme/cars.git; the server's spelling may differ in case
+    check = checks_by_name(DatasetRepo(hosted), served([listed_row("Acme/Cars")]))["App installed"]
     assert check["ok"] is True
     assert check["message"] == "the server lists acme/cars as a dataset you can read"
 
 
-def test_a_repository_the_server_does_not_list_as_a_dataset_fails_the_app_check(linked):
+def test_a_repository_the_server_does_not_list_as_a_dataset_fails_the_app_check(hosted):
     listed = [listed_row("acme/other"), listed_row("acme/cars", roles=("code",))]
-    check = checks_by_name(DatasetRepo(linked), served(listed))["App installed"]
+    check = checks_by_name(DatasetRepo(hosted), served(listed))["App installed"]
     assert check["ok"] is False
     assert check["message"] == (
-        "the server does not list acme/cars as a dataset: list it with cairnml repository add, or in the web app "
-        "under Repositories and Datasets")
+        "the server does not list acme/cars on github.com as a dataset: list it with cairnml repository add, or in "
+        "the web app under Repositories and Datasets")
 
 
-def test_a_listed_repository_the_server_cannot_read_says_why(linked):
+def test_the_same_path_on_another_host_is_not_the_repository(hosted):
+    row = {**listed_row("acme/cars"), "host": "github.zhaw.ch"}
+    check = checks_by_name(DatasetRepo(hosted), served([row]))["App installed"]
+    assert check["ok"] is False
+    assert check["message"].startswith("the server does not list acme/cars on github.com as a dataset")
+
+
+def test_the_app_is_found_on_an_enterprise_host_by_host_and_path(tmp_path, linked, monkeypatch):
+    reach_through(monkeypatch, tmp_path, "github.zhaw.ch")
+    subprocess.run(
+        ["git", "-C", str(linked), "remote", "set-url", "origin", "https://github.zhaw.ch/acme/cars.git"], check=True
+    )
+    rows = [{**listed_row("acme/cars"), "host": "github.zhaw.ch"}, listed_row("acme/cars", "unreachable", "no")]
+    check = checks_by_name(DatasetRepo(linked), served(rows))["App installed"]
+    assert check["ok"] is True
+
+
+def test_a_listed_repository_the_server_cannot_read_says_why(hosted):
     listed = [listed_row("acme/cars", "unreachable", "The repository is private and no credential is assigned")]
-    check = checks_by_name(DatasetRepo(linked), served(listed))["App installed"]
+    check = checks_by_name(DatasetRepo(hosted), served(listed))["App installed"]
     assert check["ok"] is False
     assert check["message"] == ("the server lists acme/cars but cannot read it: The repository is private and no "
                                 "credential is assigned")
 
 
-def test_the_app_check_says_nothing_was_checked_when_the_server_cannot_answer(linked):
-    check = checks_by_name(DatasetRepo(linked))["App installed"]
+def test_the_app_check_says_nothing_was_checked_when_the_server_cannot_answer(hosted):
+    check = checks_by_name(DatasetRepo(hosted))["App installed"]
     assert check["ok"] is None
     assert check["message"] == "the server is not reachable or not logged in; nothing checked"
 
@@ -630,21 +669,47 @@ def test_a_push_to_github_uses_the_servers_write_token_for_that_repository(linke
 
     def server_token(repository, level):
         asked.append((repository, level))
-        return "write-token"
+        return GitToken("write-token", "app-user")
 
     monkeypatch.setattr(repo_module, "git_token", server_token)
     pusher = DatasetRepo(linked)._push_git()
 
     assert asked == [("https://github.com/acme/cars.git", "read_write")]
     assert pusher.token == "write-token"
+    assert pusher.username == "app-user"
+    assert "credential.helper" not in pusher._env().values()  # the server's token is sent, nothing else is involved
 
 
-def test_a_push_to_a_remote_that_is_not_github_asks_the_server_for_nothing(work, monkeypatch):
+def test_a_push_to_an_enterprise_host_asks_the_server_for_its_token_too(linked, monkeypatch):
     from cairnml.datasets import repo as repo_module
 
-    monkeypatch.setattr(repo_module, "git_token", lambda *_args: pytest.fail("the server was asked for a token"))
+    subprocess.run(
+        ["git", "-C", str(linked), "remote", "set-url", "origin", "https://github.zhaw.ch/waep/cars.git"], check=True
+    )
+    asked = []
 
-    assert DatasetRepo(work)._push_git().token is None
+    def server_token(repository, level):
+        asked.append((repository, level))
+        return GitToken("write-token", "x-access-token")
+
+    monkeypatch.setattr(repo_module, "git_token", server_token)
+
+    assert DatasetRepo(linked)._push_git().token == "write-token"
+    assert asked == [("https://github.zhaw.ch/waep/cars.git", "read_write")]
+
+
+def test_a_push_to_a_remote_that_is_not_a_hosted_repository_asks_the_server_for_nothing(work, monkeypatch):
+    """A local folder or file:// remote has no credential: the server is not asked, and the person's login is not used."""
+    from cairnml.datasets import credentials as credentials_module
+
+    monkeypatch.setattr(
+        credentials_module, "_person_request", lambda *_args: pytest.fail("the server was asked for a token")
+    )
+
+    pusher = DatasetRepo(work)._push_git()
+
+    assert pusher.token is None
+    assert "credential.helper" in pusher._env().values()  # the person's own credential helpers are off
 
 
 def test_a_refusal_to_add_the_new_repository_stops_the_create_with_the_reason(tmp_path):
@@ -937,10 +1002,30 @@ def test_remote_add_asks_for_keys_at_read_write_and_builds_the_remote_from_the_p
 
     repo = DatasetRepo(work, keys=keys)
     repo.init()
-    repo.remote_add(str(origin), register=lambda url, credential=None: None)
+    repo.remote_add(GITHUB_ORIGIN, register=lambda url, credential=None: None)
 
-    assert asked == [{"repository": "acme/cars", "level": "read_write"}]
+    assert asked == [{"repository": "acme/cars", "address": GITHUB_ORIGIN, "level": "read_write"}]
     assert repo.dvc.remote_url() == "s3://dataset/c1/acme/cars"
+
+
+def test_remote_add_asks_for_the_keys_of_an_enterprise_address_with_its_full_address(work, tmp_path, monkeypatch):
+    from cairnml.datasets.credentials import StorageKeys
+
+    reach_through(monkeypatch, tmp_path, "github.zhaw.ch")
+    asked = []
+
+    def keys(**kwargs):
+        asked.append(kwargs)
+        return StorageKeys(endpoint="http://store:9000", region="us-east-1", bucket="dataset",
+                           prefix="dataset/c1/@github.zhaw.ch/waep/cars", access_key="AK", secret_key="SK",
+                           session_token="ST", expires_at="later")
+
+    repo = DatasetRepo(work, keys=keys)
+    repo.init()
+    repo.remote_add("git@github.zhaw.ch:waep/cars.git", register=lambda url, credential=None: None)
+
+    assert asked == [{"repository": "waep/cars", "address": "git@github.zhaw.ch:waep/cars.git", "level": "read_write"}]
+    assert repo.dvc.remote_url() == "s3://dataset/c1/@github.zhaw.ch/waep/cars"
 
 
 def test_remote_add_warns_when_the_signed_in_person_cannot_reach_the_repository(work, origin, storage, monkeypatch):

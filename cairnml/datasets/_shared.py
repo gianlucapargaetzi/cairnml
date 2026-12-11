@@ -4,36 +4,44 @@ import os
 import re
 from typing import Dict, Optional
 
+from .address import parse
 from .cache import DatasetCache
-from .credentials import fetch_git_token, fetch_person_git_token, running_as_job
+from .credentials import GitToken, NoLoginError, fetch_git_token, fetch_person_git_token, running_as_job
 from .errors import DatasetError
 from .gitutil import Git
 
 SECTION = "Datasets"
 
 
-def on_github(url: str) -> bool:
-    """True for a GitHub repository address, https or ssh. Only GitHub repositories have a token from the server."""
-    return bool(re.search(r"github\.com[:/]", url or ""))
+def git_token(repo: str, level: str = "read") -> Optional[GitToken]:
+    """A Git token for a dataset repository on any host, with the user name the server names for it. A job gets a
+    read-only one for its task. A person's machine gets one at ``level`` (``read`` or ``read_write``) that the server issues
+    for the credential assigned to the repository, at the level the person holds on the dataset; the server answers no token
+    for a public repository. ``repo`` is the repository URL.
 
-
-def git_token(repo: str, level: str = "read") -> Optional[str]:
-    """A GitHub token for a dataset repository. A job gets a read-only one for its task. A person's machine gets one at
-    ``level`` (``read`` or ``read_write``) that the server issues for the level the person holds on the dataset; None
-    for a public repository. ``repo`` is the repository URL. Another host is not asked: its git login is the user's."""
+    There is no other source: the person's own git login is never taken as a stand-in. Without a CairnML login a ``read``
+    goes on with no token (a public repository can still be read; a private one fails); a ``read_write`` raises. A refusal
+    by the server raises with its reason."""
     if running_as_job():
         return fetch_git_token(repo, os.environ.get("CAIRNML_TASK_ID", ""))
-    if not on_github(repo):
-        return None
-    return fetch_person_git_token(repo, level)
+    if parse(repo) is None:
+        return None  # not an address of a hosted repository (a local folder, a file:// remote): no credential applies
+    try:
+        return fetch_person_git_token(repo, level)
+    except NoLoginError:
+        if level == "read":
+            return None
+        raise
 
 
-def mirror(cache: DatasetCache, repo: str, token: Optional[str]) -> Git:
-    """The bare copy of a repository kept in the cache (metadata only)."""
+def mirror(cache: DatasetCache, repo: str, token: Optional[GitToken]) -> Git:
+    """The bare copy of a repository kept in the cache (metadata only). Without a token the person's own git login is not
+    used: the repository is read anonymously."""
     directory = cache.repo_dir(repo)
+    secret, username = (token.token, token.username) if token else (None, None)
     if directory.exists():
-        return Git(directory, token=token, bare=True)
-    return Git.clone_bare(repo, directory, token=token)
+        return Git(directory, token=secret, username=username, bare=True)
+    return Git.clone_bare(repo, directory, token=secret, username=username)
 
 
 def resolve_commit(git: Git, repo: str, commit: str) -> str:

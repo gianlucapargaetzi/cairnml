@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from cairnml.datasets.credentials import GitToken
 from cairnml.datasets import Dataset, DatasetCache, DatasetError, DatasetRepo, SampleWriter
 from cairnml.datasets import footprint
 from cairnml.datasets.dataset import fetch_commands
@@ -247,7 +248,7 @@ def test_the_lfs_push_to_github_carries_the_servers_write_token_not_the_git_logi
 
     def server_token(repository, level):
         asked.append((repository, level))
-        return "write-token"
+        return GitToken("write-token")
 
     lfs_calls = []
 
