@@ -25,7 +25,7 @@ from cairnml_agent.helper.repo import (
     clone_repository_cached,
     resolve_git_clone,
 )
-from cairnml_agent.helper.repo import github_https_address
+from cairnml_agent.helper.repo import https_address
 
 from .test_git_credentials import reply, session_answering
 
@@ -183,15 +183,45 @@ def test_an_ssh_address_never_runs_ssh_even_when_it_reaches_git(host, server, tm
 
 
 @pytest.mark.parametrize(
-    "address",
-    ["git@gitlab.example.com:o/n.git", "ssh://git@gitlab.example.com/o/n.git", "ssh://gitlab.example.com:2222/o/n"],
+    "address, converted",
+    [
+        ("git@github.zhaw.ch:waep/x.git", "https://github.zhaw.ch/waep/x.git"),
+        ("ssh://git@gitlab.example.com:2222/team/x.git", "https://gitlab.example.com/team/x.git"),
+        ("ssh://gitlab.example.com/o/n", "https://gitlab.example.com/o/n"),
+        ("git@gitlab.example.com:o/n.git", "https://gitlab.example.com/o/n.git"),
+    ],
 )
-def test_an_ssh_address_of_another_host_than_github_is_refused_with_the_https_hint(host, address):
-    session, calls = session_answering(reply(data={"token": TOKEN, "username": "x-access-token"}))
+def test_an_ssh_address_of_any_host_is_made_https_and_asked_of_the_server(host, address, converted):
+    session, calls = session_answering(reply(data={"token": TOKEN, "username": "oauth2"}))
+    clone_url, credential = resolve_git_clone(session, address, "task-1")
+    assert clone_url == converted
+    assert credential == ("oauth2", TOKEN)
+    assert [call.json for call in calls] == [{"task": "task-1"}]
+    assert host.calls() == []
+
+
+def test_the_clone_url_the_server_answers_with_wins_over_the_converted_address():
+    answer = {"token": TOKEN, "username": "oauth2", "url": "https://git.example.com/mirror/x.git"}
+    session, _ = session_answering(reply(data=answer))
+    clone_url, _ = resolve_git_clone(session, "git@github.zhaw.ch:waep/x.git", "task-1")
+    assert clone_url == "https://git.example.com/mirror/x.git"
+
+
+@pytest.mark.parametrize("address", ["git@github.zhaw.ch:waep/x.git", "ssh://git@gitlab.example.com:2222/team/x.git"])
+def test_a_refusal_for_an_ssh_address_fails_the_job_with_the_servers_reason(address):
+    session, _ = session_answering(reply(ok=False, msg="no credential is assigned to this repository"))
     with pytest.raises(RepositoryAccessError) as refused:
         resolve_git_clone(session, address, "task-1")
-    assert "https" in str(refused.value) and address in str(refused.value)
-    assert calls == [] and host.calls() == []
+    message = str(refused.value)
+    assert "no credential is assigned to this repository" in message
+    assert "Repositories & Datasets" in message
+
+
+def test_plain_http_and_git_addresses_of_other_hosts_ask_nobody():
+    session, calls = session_answering(reply(data={"token": TOKEN, "username": "oauth2"}))
+    for address in ("http://gitlab.example.com/o/n.git", "git://gitlab.example.com/o/n.git"):
+        assert resolve_git_clone(session, address, "task-1") == (None, None)
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -325,10 +355,10 @@ def test_a_private_repository_without_a_token_fails_with_the_repository_and_both
 
 
 def test_a_refused_credential_request_fails_the_job_it_does_not_fall_back_to_anything(host, server, tmp_path):
-    session = _wire(reply(ok=False))
+    session = _wire(reply(ok=False, msg="no credential is assigned to this repository"))
     with pytest.raises(RepositoryAccessError) as failure:
         resolve_git_clone(session, "https://github.com/owner/name.git", "task-1")
-    assert "refused or did not answer" in str(failure.value)
+    assert "no credential is assigned to this repository" in str(failure.value)
     assert "Repositories & Datasets" in str(failure.value)
 
 
@@ -354,8 +384,38 @@ def test_the_failure_message_is_the_status_message_of_the_task(monkeypatch, tmp_
     ]
 
 
-def test_a_github_ssh_address_with_a_port_does_not_become_an_https_address_with_it():
-    assert github_https_address("ssh://git@github.com:22/owner/name.git") == "https://github.com/owner/name.git"
+def test_an_ssh_address_with_a_port_does_not_become_an_https_address_with_it():
+    assert https_address("ssh://git@github.com:22/owner/name.git") == "https://github.com/owner/name.git"
+    assert https_address("ssh://git@gitlab.example.com:2222/o/n.git") == "https://gitlab.example.com/o/n.git"
+
+
+def test_a_git_plus_ssh_address_is_made_https_too():
+    assert https_address("git+ssh://git@gitlab.example.com/o/n.git") == "https://gitlab.example.com/o/n.git"
+    session, calls = session_answering(reply(data={"token": TOKEN, "username": "oauth2"}))
+    clone_url, credential = resolve_git_clone(session, "git+ssh://git@gitlab.example.com/o/n.git", "task-1")
+    assert clone_url == "https://gitlab.example.com/o/n.git" and credential == ("oauth2", TOKEN)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("address", ["ssh://", "ssh://git@", "git@[2001:db8::1]:owner/name.git"])
+def test_an_ssh_address_without_a_usable_host_fails_the_job_and_asks_nobody(address):
+    session, calls = session_answering(reply(data={"token": TOKEN, "username": "oauth2"}))
+    with pytest.raises(RepositoryAccessError) as refused:
+        resolve_git_clone(session, address, "task-1")
+    assert "https" in str(refused.value)
+    assert calls == []
+
+
+def test_a_windows_drive_path_is_not_an_ssh_address():
+    from cairnml_agent.helper.repo import is_ssh_address
+
+    assert is_ssh_address("C:\\repos\\x") is False
+    assert is_ssh_address("git@gitlab.example.com:o/n.git") is True
+
+
+def test_other_addresses_are_left_as_they_are():
+    for address in ("https://gitlab.example.com/o/n.git", "http://x/o/n", "git://x/o/n.git", ""):
+        assert https_address(address) == address
 
 
 def test_the_header_key_names_the_origin_of_the_address_not_its_user_or_password(host, tmp_path):
@@ -374,11 +434,20 @@ def test_a_credential_request_that_raises_fails_the_job_with_the_clear_message()
 
     with pytest.raises(RepositoryAccessError) as failure:
         resolve_git_clone(Down(), "https://github.com/owner/name.git", "task-1")
-    assert "refused or did not answer" in str(failure.value)
+    assert "the server cannot be reached" in str(failure.value)
 
 
-def test_the_refusal_of_an_ssh_address_does_not_print_a_password():
-    session, _ = session_answering(reply(data={"token": TOKEN}))
+def test_an_ssh_address_loses_its_user_and_password_on_the_way_to_https():
+    session, _ = session_answering(reply(ok=False, msg="refused"))
+    assert https_address("ssh://bob:hunter2@gitlab.example.com/o/n.git") == "https://gitlab.example.com/o/n.git"
     with pytest.raises(RepositoryAccessError) as failure:
         resolve_git_clone(session, "ssh://bob:hunter2@gitlab.example.com/o/n.git", "task-1")
     assert "hunter2" not in str(failure.value)
+
+
+def test_the_access_message_names_assigning_a_credential_and_counts_the_github_app():
+    from cairnml_agent.helper.repo import repository_access_message
+
+    message = repository_access_message("https://github.zhaw.ch/waep/x.git", "refused")
+    assert "assign a credential" in message and "Repositories & Datasets" in message
+    assert "GitHub App installed on the repository counts" in message

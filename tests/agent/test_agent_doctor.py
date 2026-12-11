@@ -119,7 +119,7 @@ def test_no_github_app_is_a_warning_with_the_remedy_and_passes(tmp_path):
     checks = run(write_conf(tmp_path / "a.conf"), http=FakeServer(github_app=False))
     assert checks["github"].ok is True and checks["github"].warning is True
     assert "are refused" not in checks["github"].message
-    assert "Settings > Access" in checks["github"].message
+    assert "Repositories & Datasets" in checks["github"].message
     assert "credential" in checks["github"].message
     assert "GitHub App" in checks["github"].message
     assert checks["github"].line().startswith("warn")
@@ -129,7 +129,9 @@ def test_the_github_line_with_the_app_present_is_ok_without_warning():
     server_ok = doctor.Check("server", True, "answered")
     check = doctor.check_github({"github_app": True}, server_ok)
     assert check.ok is True and check.warning is False
-    assert "has a GitHub App" in check.message
+    assert "has a company GitHub App" in check.message
+    assert "assign" in check.message
+    assert "private repository still needs a credential assigned to it" in check.message
 
 
 def test_the_github_line_with_the_app_absent_names_the_credential_and_the_app():
@@ -137,9 +139,9 @@ def test_the_github_line_with_the_app_absent_names_the_credential_and_the_app():
     check = doctor.check_github({}, server_ok)
     assert check.ok is True and check.warning is True
     assert "are refused" not in check.message
-    assert "Settings > Access" in check.message and "credential" in check.message
+    assert "Repositories & Datasets" in check.message and "credential" in check.message
     assert "GitHub App" in check.message
-    assert "when the owner has one" in check.message  # a working credential makes the warning moot
+    assert "assigned to it" in check.message  # a private repository needs an assigned credential
     assert "no GitHub App on the server" not in check.message
 
 

@@ -8,7 +8,8 @@ The checks run in this order; each failure names the next step:
     server   the server answers at that address
     docker   Docker is installed (the docker command is on the PATH)
     daemon   the Docker daemon runs and answers to this user
-    github   the server has a GitHub App (a warning when not: a private github.com repository needs a credential)
+    github   the server has a company GitHub App that users can assign (a warning when not; a private repository
+             needs an assigned credential either way)
 
 A warning prints as "warn" and does not change the exit status. The checks change nothing. The exit status is 0 when
 no check fails, 1 otherwise.
@@ -178,20 +179,25 @@ def _daemon_step() -> str:
 
 
 def check_github(settings: dict, server_check: Check) -> Check:
-    """The company GitHub App lets jobs read github.com repositories; without it a credential of the owner is needed."""
+    """
+    A company GitHub App is a credential like any other: users assign it to a repository. Without one they assign a
+    token or an App of their own; either way a private repository needs a credential assigned to it.
+    """
     if server_check.ok is not True:
         return Check("github", None, "skipped: the server did not answer")
     if settings.get("github_app") is True:
         return Check(
-            "github", True, "the server has a GitHub App; it must be installed on each repository the jobs use"
+            "github",
+            True,
+            "the server has a company GitHub App that users can assign to a repository; a private repository still "
+            "needs a credential assigned to it (the web app, Repositories & Datasets)",
         )
     return Check(
         "github",
         True,
-        "the server has no company GitHub App: a private github.com repository is read with the credential of "
-        "the project owner (the web app, Settings > Access), which is all it needs when the owner has one; "
-        "otherwise add a credential there, or ask an admin to set up the company GitHub App "
-        "(see the server README, section GitHub App)",
+        "the server has no company GitHub App: a private repository still needs a credential assigned to it "
+        "(the web app, Repositories & Datasets), a token or an App of your own; an admin can set up the company "
+        "GitHub App so that everyone can assign it (see the server README, section GitHub App)",
         warning=True,
     )
 
