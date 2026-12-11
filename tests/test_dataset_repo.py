@@ -605,7 +605,8 @@ def test_a_repository_the_server_does_not_list_as_a_dataset_fails_the_app_check(
 def test_the_same_path_on_another_host_is_not_the_repository(hosted):
     row = {**listed_row("acme/cars"), "host": "github.zhaw.ch"}
     check = checks_by_name(DatasetRepo(hosted), served([row]))["App installed"]
-    assert check["ok"] is False and "github.com" in check["message"]
+    assert check["ok"] is False
+    assert check["message"].startswith("the server does not list acme/cars on github.com as a dataset")
 
 
 def test_the_app_is_found_on_an_enterprise_host_by_host_and_path(tmp_path, linked, monkeypatch):
