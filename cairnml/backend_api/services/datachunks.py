@@ -136,45 +136,46 @@ class DatasetCredentialsRequest(Request):
     """
     Short-lived keys for one dataset's bucket prefix, for tools that speak S3 themselves (DVC). The keys reach only the prefix named by the response (prefix), at the level asked: read lists and reads its objects, read_write also writes them. A read needs the dataset to be visible to the caller; read_write needs the caller to own the dataset or to be an admin. The keys stop working at expires_at.
 
-    :param repository: owner/name of the dataset repository on GitHub
-    :type repository: str
     :param level:
     :type level: str
+    :param repository: owner/name of the dataset repository on github.com, as clients wrote it before the address was added. Give this or the address.
+    :type repository: str
+    :param address: The full address of the dataset repository, on any host, in any spelling (https, ssh, with or without .git). It wins over repository. The prefix of the keys has the host in it.
+    :type address: str
     """
 
     _service = "datachunks"
     _action = "dataset_credentials"
-    _version = "2.40"
+    _version = "2.41"
     _schema = {
         "additionalProperties": False,
         "definitions": {},
         "properties": {
+            "address": {
+                "description": "The full address of the dataset repository, on any host, in any spelling (https, ssh, with or without .git). It wins over repository. The prefix of the keys has the host in it.",
+                "type": "string",
+            },
             "level": {"enum": ["read", "read_write"], "type": "string"},
             "repository": {
-                "description": "owner/name of the dataset repository on GitHub",
+                "description": "owner/name of the dataset repository on github.com, as clients wrote it before the address was added. Give this or the address.",
                 "type": "string",
             },
         },
-        "required": ["repository", "level"],
+        "required": ["level"],
         "type": "object",
     }
 
-    def __init__(self, repository: str, level: str, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        level: str,
+        repository: Optional[str] = None,
+        address: Optional[str] = None,
+        **kwargs: Any
+    ) -> None:
         super(DatasetCredentialsRequest, self).__init__(**kwargs)
-        self.repository = repository
         self.level = level
-
-    @schema_property("repository")
-    def repository(self) -> str:
-        return self._property_repository
-
-    @repository.setter
-    def repository(self, value: str) -> None:
-        if value is None:
-            self._property_repository = None
-            return
-        self.assert_isinstance(value, "repository", six.string_types)
-        self._property_repository = value
+        self.repository = repository
+        self.address = address
 
     @schema_property("level")
     def level(self) -> str:
@@ -188,6 +189,30 @@ class DatasetCredentialsRequest(Request):
         self.assert_isinstance(value, "level", six.string_types)
         self._property_level = value
 
+    @schema_property("repository")
+    def repository(self) -> Optional[str]:
+        return self._property_repository
+
+    @repository.setter
+    def repository(self, value: Optional[str]) -> None:
+        if value is None:
+            self._property_repository = None
+            return
+        self.assert_isinstance(value, "repository", six.string_types)
+        self._property_repository = value
+
+    @schema_property("address")
+    def address(self) -> Optional[str]:
+        return self._property_address
+
+    @address.setter
+    def address(self, value: Optional[str]) -> None:
+        if value is None:
+            self._property_address = None
+            return
+        self.assert_isinstance(value, "address", six.string_types)
+        self._property_address = value
+
 
 class DatasetCredentialsResponse(Response):
     """
@@ -199,7 +224,7 @@ class DatasetCredentialsResponse(Response):
     :type region: str
     :param bucket:
     :type bucket: str
-    :param prefix: The bucket path of the dataset, bucket name first: dataset/<company>/<owner>/<name>. A remote is s3:// followed by this path.
+    :param prefix: The bucket path of the dataset, bucket name first: dataset/<company>/@<host>/<owner>/<name>. A remote is s3:// followed by this path. For a github.com repository the keys also reach the older path dataset/<company>/<owner>/<name>, where datasets made before the host was in the path keep their files.
     :type prefix: str
     :param access_key:
     :type access_key: str
@@ -213,7 +238,7 @@ class DatasetCredentialsResponse(Response):
 
     _service = "datachunks"
     _action = "dataset_credentials"
-    _version = "2.40"
+    _version = "2.41"
     _schema = {
         "definitions": {},
         "properties": {
@@ -222,7 +247,7 @@ class DatasetCredentialsResponse(Response):
             "endpoint": {"type": ["string", "null"]},
             "expires_at": {"type": ["string", "null"]},
             "prefix": {
-                "description": "The bucket path of the dataset, bucket name first: dataset/<company>/<owner>/<name>. A remote is s3:// followed by this path.",
+                "description": "The bucket path of the dataset, bucket name first: dataset/<company>/@<host>/<owner>/<name>. A remote is s3:// followed by this path. For a github.com repository the keys also reach the older path dataset/<company>/<owner>/<name>, where datasets made before the host was in the path keep their files.",
                 "type": ["string", "null"],
             },
             "region": {"type": ["string", "null"]},

@@ -71,6 +71,7 @@ DEFINITIONS: Dict[str, Dict[str, Tuple[Tuple[str, str, str], ...]]] = {
         ),
         "dataset_credentials": (
             ("2.40", "DatasetCredentialsRequest", "DatasetCredentialsResponse"),
+            ("2.41", "DatasetCredentialsRequest", "DatasetCredentialsResponse"),
         ),
         "delete": (
             ("2.8", "DeleteRequest", "DeleteResponse"),

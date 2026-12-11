@@ -311,7 +311,7 @@ class GetAllResponse(Response):
 
 class GitTokenRequest(Request):
     """
-    A read-only credential for one task's repository, for the job or the agent running it. On GitHub it is a token for that repository only, valid for about an hour. On another host it is the Git credential stored for the host and path prefix (username and token), which does not expire; it is refused when none is stored.
+    A read-only credential for one task's repository, for the job or the agent running it. With a GitHub App assigned to the repository it is a token for that repository only, valid for about an hour. With a Git token assigned to it, it is that token (username and token), which does not expire. Null when the repository is public and needs no credential. A credential is used only when it is assigned: a private repository with none assigned, or an address that names no hosted repository, is refused.
 
     :param task:
     :type task: str
@@ -374,7 +374,7 @@ class GitTokenResponse(Response):
     :type url: str
     :param token:
     :type token: str
-    :param expires_at: Empty for a stored Git credential, which does not expire
+    :param expires_at: Empty for an assigned Git token, which does not expire
     :type expires_at: str
     :param username:
     :type username: str
@@ -387,7 +387,7 @@ class GitTokenResponse(Response):
         "definitions": {},
         "properties": {
             "expires_at": {
-                "description": "Empty for a stored Git credential, which does not expire",
+                "description": "Empty for an assigned Git token, which does not expire",
                 "type": ["string", "null"],
             },
             "token": {"type": ["string", "null"]},
