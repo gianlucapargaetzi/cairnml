@@ -12,6 +12,7 @@ import pytest
 from cairnml.backend_api.session.callresult import CallResult
 from cairnml.backend_api.session.response import ResponseMeta
 from cairnml.cli.dataset import __main__ as dataset_cli
+from cairnml.datasets.credentials import GitToken
 from cairnml.datasets import Dataset, DatasetCache, DatasetError, DatasetRepo, SampleWriter, footprint
 from cairnml.backend_api.session.defs import MissingConfigError
 from cairnml.backend_api.session.session import LoginError, NotSignedInError
@@ -447,9 +448,9 @@ def test_a_public_repository_is_read_without_any_credential(first, origin, tmp_p
     asked = []
     real_env = gitutil._env
 
-    def recording_env(token=None):
+    def recording_env(token=None, *args, **kwargs):
         seen.append(token)
-        return real_env(token)
+        return real_env(token, *args, **kwargs)
 
     class Session:
         def send(self, req_obj, headers=None):
@@ -630,21 +631,47 @@ def test_a_push_to_github_uses_the_servers_write_token_for_that_repository(linke
 
     def server_token(repository, level):
         asked.append((repository, level))
-        return "write-token"
+        return GitToken("write-token", "app-user")
 
     monkeypatch.setattr(repo_module, "git_token", server_token)
     pusher = DatasetRepo(linked)._push_git()
 
     assert asked == [("https://github.com/acme/cars.git", "read_write")]
     assert pusher.token == "write-token"
+    assert pusher.username == "app-user"
+    assert pusher.own_login is False
 
 
-def test_a_push_to_a_remote_that_is_not_github_asks_the_server_for_nothing(work, monkeypatch):
+def test_a_push_to_an_enterprise_host_asks_the_server_for_its_token_too(linked, monkeypatch):
     from cairnml.datasets import repo as repo_module
 
-    monkeypatch.setattr(repo_module, "git_token", lambda *_args: pytest.fail("the server was asked for a token"))
+    subprocess.run(
+        ["git", "-C", str(linked), "remote", "set-url", "origin", "https://github.zhaw.ch/waep/cars.git"], check=True
+    )
+    asked = []
 
-    assert DatasetRepo(work)._push_git().token is None
+    def server_token(repository, level):
+        asked.append((repository, level))
+        return GitToken("write-token", "x-access-token")
+
+    monkeypatch.setattr(repo_module, "git_token", server_token)
+
+    assert DatasetRepo(linked)._push_git().token == "write-token"
+    assert asked == [("https://github.zhaw.ch/waep/cars.git", "read_write")]
+
+
+def test_a_push_to_a_remote_that_is_not_a_hosted_repository_asks_the_server_for_nothing(work, monkeypatch):
+    """A local folder or file:// remote has no credential: the server is not asked, and the person's login is not used."""
+    from cairnml.datasets import credentials as credentials_module
+
+    monkeypatch.setattr(
+        credentials_module, "_person_request", lambda *_args: pytest.fail("the server was asked for a token")
+    )
+
+    pusher = DatasetRepo(work)._push_git()
+
+    assert pusher.token is None
+    assert pusher.own_login is False
 
 
 def test_a_refusal_to_add_the_new_repository_stops_the_create_with_the_reason(tmp_path):

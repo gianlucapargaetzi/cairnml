@@ -21,7 +21,7 @@ from ..version import __version__
 from . import footprint, process
 from .cache import DatasetCache
 from .check import run_check
-from ._shared import git_token, on_github
+from ._shared import git_token
 from .credentials import (
     StorageKeys,
     fetch_person_git_token,
@@ -504,13 +504,16 @@ class DatasetRepo:
         return {"commit": head, "branch": branch, "pull_request": None, "problem": None, "auto_merge": None}
 
     def _push_git(self) -> Git:
-        """The git that publishes the commit and its LFS objects to origin. On GitHub the token is the server's, at
-        read_write, for this repository only: the server gives it for the level the person holds on the dataset, and
-        refuses otherwise. A public repository or another host has no such token, and the person's own git login is
-        used."""
-        origin = self.git.remote_url() or ""
-        token = git_token(origin, "read_write") if on_github(origin) else None
-        return Git(self.path, token=token)
+        """The git that publishes the commit and its LFS objects to origin. The token is the server's, at read_write, for
+        this repository only, on any host: the server gives it for the level the person holds on the dataset, and refuses
+        otherwise. The person's own git login is never used."""
+        token = git_token(self.git.remote_url() or "", "read_write")
+        return Git(
+            self.path,
+            token=token.token if token else None,
+            username=token.username if token else None,
+            own_login=False,
+        )
 
     def _open_pull_request(self, branch: str, base: str) -> Dict[str, Any]:
         """Open a pull request and ask for auto-merge, through the GitHub command line.

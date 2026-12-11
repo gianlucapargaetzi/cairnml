@@ -16,42 +16,69 @@ class GitError(DatasetError):
     pass
 
 
-def _env(token: Optional[str] = None) -> Dict[str, str]:
+DEFAULT_USERNAME = "x-access-token"
+""" the user name GitHub expects with an installation token, used when the server names none """
+
+
+def _add_config(env: Dict[str, str], key: str, value: str) -> None:
+    index = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    env["GIT_CONFIG_COUNT"] = str(index + 1)
+    env[f"GIT_CONFIG_KEY_{index}"] = key
+    env[f"GIT_CONFIG_VALUE_{index}"] = value
+
+
+def _env(token: Optional[str] = None, username: Optional[str] = None, own_login: bool = True) -> Dict[str, str]:
     """The environment of one git command.
 
     The token travels as git configuration in the environment (GIT_CONFIG_COUNT and its keys), not as a ``-c`` option,
-    so it does not show up in the command line that other users of the machine can read with ``ps``.
+    so it does not show up in the command line that other users of the machine can read with ``ps``. It is sent with the
+    user name the server gave for it (``x-access-token`` when it gave none). Without a token and with ``own_login`` False,
+    the person's own git credential helpers are switched off for the command: it reads anonymously or fails, and never
+    uses a login of the person that nobody assigned.
     """
     env = dict(os.environ)
     # Never block on a prompt: a missing credential is an error to report, not a question to ask.
     env["GIT_TERMINAL_PROMPT"] = "0"
     if token:
-        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        index = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
-        env["GIT_CONFIG_COUNT"] = str(index + 1)
-        env[f"GIT_CONFIG_KEY_{index}"] = "http.extraheader"
-        env[f"GIT_CONFIG_VALUE_{index}"] = f"Authorization: Basic {basic}"
+        basic = base64.b64encode(f"{username or DEFAULT_USERNAME}:{token}".encode()).decode()
+        _add_config(env, "http.extraheader", f"Authorization: Basic {basic}")
+    elif not own_login:
+        _add_config(env, "credential.helper", "")
     return env
 
 
 class Git:
     """One repository, or one bare repository when ``bare`` is True.
 
-    ``token`` is a GitHub installation token. It is sent as an HTTP header for the one command (through the
-    environment of that command), never stored in the repository's configuration, the remote URL or the command line.
+    ``token`` is the Git token the server issued, sent with ``username`` (the user name the server named for it). It is
+    sent as an HTTP header for the one command (through the environment of that command), never stored in the
+    repository's configuration, the remote URL or the command line. With ``own_login`` False and no token, the person's
+    own credential helpers are not used (see ``_env``).
     """
 
-    def __init__(self, path: Union[str, Path], token: Optional[str] = None, bare: bool = False) -> None:
+    def __init__(
+        self,
+        path: Union[str, Path],
+        token: Optional[str] = None,
+        bare: bool = False,
+        username: Optional[str] = None,
+        own_login: bool = True,
+    ) -> None:
         self.path = Path(path)
         self.token = token
+        self.username = username
+        self.own_login = own_login
         self.bare = bare
+
+    def _env(self) -> Dict[str, str]:
+        return _env(self.token, self.username, self.own_login)
 
     def _base(self) -> List[str]:
         return ["git"] + (["--git-dir", str(self.path)] if self.bare else ["-C", str(self.path)])
 
     def run(self, *args: str, check: bool = True, strip: bool = True) -> str:
         try:
-            result = process.run(self._base() + list(args), env=_env(self.token))
+            result = process.run(self._base() + list(args), env=self._env())
         except FileNotFoundError:
             raise GitError("git is not installed") from None
         if check and result.returncode != 0:
@@ -61,7 +88,7 @@ class Git:
     def ok(self, *args: str) -> bool:
         """True when the git command exits with 0."""
         try:
-            return process.run(self._base() + list(args), env=_env(self.token), text=False).returncode == 0
+            return process.run(self._base() + list(args), env=self._env(), text=False).returncode == 0
         except FileNotFoundError:
             raise GitError("git is not installed") from None
 
@@ -128,7 +155,7 @@ class Git:
                 capture_output=True,
                 text=True,
                 check=False,
-                env=_env(self.token),
+                env=self._env(),
             )
         except FileNotFoundError:
             raise GitError("git is not installed") from None
@@ -141,7 +168,7 @@ class Git:
         try:
             result = process.run(
                 self._base() + ["lfs", *args],
-                env=_env(self.token),
+                env=self._env(),
                 timeout=process.transfer_timeout() if transfer else -1,
             )
         except FileNotFoundError:
@@ -181,7 +208,7 @@ class Git:
     def remote_heads_or_error(self) -> Tuple[List[str], Optional[str]]:
         """Branch names on origin, and the first line git printed when origin cannot be read (None when it can)."""
         try:
-            result = process.run(self._base() + ["ls-remote", "--heads", "origin"], env=_env(self.token))
+            result = process.run(self._base() + ["ls-remote", "--heads", "origin"], env=self._env())
         except FileNotFoundError:
             raise GitError("git is not installed") from None
         if result.returncode != 0:
@@ -204,12 +231,18 @@ class Git:
     # The bare mirror of a remote repository, kept in the cache.
 
     @staticmethod
-    def clone_bare(url: str, dest: Union[str, Path], token: Optional[str] = None) -> "Git":
+    def clone_bare(
+        url: str,
+        dest: Union[str, Path],
+        token: Optional[str] = None,
+        username: Optional[str] = None,
+        own_login: bool = True,
+    ) -> "Git":
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
-        git = Git(dest, token=token, bare=True)
+        git = Git(dest, token=token, bare=True, username=username, own_login=own_login)
         try:
             result = process.run(
-                ["git", "clone", "-q", "--bare", url, str(dest)], env=_env(token), timeout=process.transfer_timeout()
+                ["git", "clone", "-q", "--bare", url, str(dest)], env=git._env(), timeout=process.transfer_timeout()
             )
         except FileNotFoundError:
             raise GitError("git is not installed") from None
@@ -230,7 +263,7 @@ class Git:
         """Extract the files of one commit into ``dest``. No history, no .git folder."""
         Path(dest).mkdir(parents=True, exist_ok=True)
         try:
-            proc = process.run(self._base() + ["archive", "--format=tar", commit], env=_env(self.token), text=False)
+            proc = process.run(self._base() + ["archive", "--format=tar", commit], env=self._env(), text=False)
         except FileNotFoundError:
             raise GitError("git is not installed") from None
         if proc.returncode != 0:
