@@ -26,9 +26,9 @@ from .wire import WireSession, answer
 TOKEN = "glpat-exampletoken123"
 
 
-def reply(ok=True, data=None):
-    """The server's answer to the Git credential request: the data, or a refusal."""
-    return answer(data, status=200) if ok else answer(status=400, msg="refused")
+def reply(ok=True, data=None, msg="refused"):
+    """The server's answer to the Git credential request: the data, or a refusal with its message."""
+    return answer(data, status=200) if ok else answer(status=400, msg=msg)
 
 
 def session_answering(answer_to_git_token):

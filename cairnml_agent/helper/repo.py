@@ -739,21 +739,32 @@ class Hg(VCS):
     )
 
 
-def request_git_token(session, task_id):
+def _git_token_answer(session, task_id):
     """
-    The server's answer to the Git credential request for the task's repository (a CallResult), or None when the
-    server refuses it. The answer's clone url (apiserver/bll/repository_access.py:279) is read from its data, not from
-    the typed response: the definitions before 2.41 do not declare it, and the typed response would drop it.
+    (answer, reason) for the Git credential request of the task's repository: the CallResult and None, or None and why
+    there is none (the server's own message when it refused, else what went wrong).
     """
     try:
         result = session.send(session.current(devices_api.GitTokenRequest)(task=task_id))
     except Exception as ex:
         # a server that cannot be reached, or that does not serve the call, gives no answer (the job then fails)
         print("The credential request for the repository failed: {}".format(ex))
-        return None
-    if result is None or not result.ok():
-        return None
-    return result
+        return None, "the credential request failed: {}".format(ex)
+    if result is None:
+        return None, "the server did not answer the request for its credential"
+    if not result.ok():
+        message = (result.meta.result_msg if result.meta else "") or ""
+        return None, message.strip() or "the server refused the request for its credential"
+    return result, None
+
+
+def request_git_token(session, task_id):
+    """
+    The server's answer to the Git credential request for the task's repository (a CallResult), or None when the
+    server refuses it. The answer's clone url (apiserver/bll/repository_access.py:279) is read from its data, not from
+    the typed response: the definitions before 2.41 do not declare it, and the typed response would drop it.
+    """
+    return _git_token_answer(session, task_id)[0]
 
 
 # The settings and environment variables that gave the agent Git credentials of its own, or made it use the host's SSH
@@ -793,8 +804,9 @@ class RepositoryAccessError(Exception):
     """The job's repository cannot be read with what the agent may use; the message says what to do about it."""
 
 
-ASSIGN_OR_INSTALL = (
-    "assign a credential to it under Repositories & Datasets in the web app, or install the GitHub App on it"
+ASSIGN_A_CREDENTIAL = (
+    "assign a credential to it under Repositories & Datasets in the web app "
+    "(a GitHub App installed on the repository counts)"
 )
 
 
@@ -809,7 +821,7 @@ def _address_without_password(repository_url):
 def repository_access_message(repository_url, reason):
     """The message of a repository that cannot be read: the repository, why, and the two remedies."""
     return "The repository {} could not be read: {}. If it is private, {}.".format(
-        _address_without_password(repository_url) if repository_url else "(none)", reason, ASSIGN_OR_INSTALL
+        _address_without_password(repository_url) if repository_url else "(none)", reason, ASSIGN_A_CREDENTIAL
     )
 
 
@@ -827,8 +839,8 @@ def git_credential_from_answer(res):
 
 def fetch_git_credential(session, task_id):
     """
-    The read-only Git credential for the task's repository, from the server: a GitHub App token on GitHub, or
-    the credential the administrator stored for the repository's host (and path prefix) on any other host.
+    The read-only Git credential for the task's repository, from the server: the credential assigned to the
+    repository (a token, or a GitHub App's installation token).
     Returns (username, secret), or None when the server gives no credential (a public repository, or no answer).
     """
     res = request_git_token(session, task_id)
@@ -895,17 +907,35 @@ def is_ssh_address(repository_url):
     url = (repository_url or "").strip()
     if "://" in url:
         return (furl(url).scheme or "").lower() in ("ssh", "git+ssh")
-    return bool(SCP_LIKE_URL_RE.match(url)) and not os.path.isabs(url)
+    scp_like = SCP_LIKE_URL_RE.match(url)
+    # a one-letter "host" is a Windows drive (C:\repos\x), which git reads as a path as well
+    return bool(scp_like) and len(scp_like.group("host")) > 1 and not os.path.isabs(url)
 
 
-def github_https_address(repository_url):
-    """The https address of a GitHub repository given in any form (see is_github_repository)."""
+def https_address(repository_url):
+    """
+    The https address of a repository given in ssh form (git@host:owner/name, ssh://git@host[:port]/owner/name,
+    git+ssh://...), on any host; any other address is returned as it is. An ssh port is not an https port, and the ssh
+    user (and password) is not a login for https: both are dropped, the credential is the one the server issues.
+    :raises: RepositoryAccessError for an ssh address that names no host or cannot be read
+    """
     if not is_ssh_address(repository_url):
         return repository_url
-    https_address = furl(VCS.replace_ssh_url(repository_url, replacement_scheme="https"))
-    # an ssh port (ssh://git@github.com:22/...) is not an https port
-    https_address.set(port=None)
-    return https_address.url
+    url = repository_url.strip()
+    if url.lower().startswith("git+ssh://"):
+        url = "ssh://" + url[len("git+ssh://") :]
+    try:
+        converted = furl(VCS.replace_ssh_url(url, replacement_scheme="https"))
+        converted.set(port=None, username=None, password=None)
+        host = converted.host
+    except ValueError:
+        host = None
+    if not host:
+        raise RepositoryAccessError(
+            "The repository {} is given as an ssh address that names no host the agent can read it from; use its "
+            "https address (https://<host>/<owner>/<name>.git).".format(_address_without_password(url))
+        )
+    return converted.url
 
 
 def resolve_git_clone(session, repository_url, task_id):
@@ -914,29 +944,20 @@ def resolve_git_clone(session, repository_url, task_id):
     with is the token the server issues for it, or none (a public repository): the host's SSH keys and git setup and
     the agent's own configuration are never used.
     - clone_url is the address to clone from: the one the server gives, else the task's address with an ssh-form
-      GitHub address made https; None when the task's address is used as it is.
+      address (any host) made https; None when the task's address is used as it is.
     - credential is (username, secret) or None.
     An answer with a token means "use it", an answer without one means the repository is public or has no credential
-    (the clone is then anonymous), and no answer or a refusal fails the job: nothing on this machine stands in for it.
-    :raises: RepositoryAccessError for an ssh address of another host than GitHub, and when the server gives no answer
+    (the clone is then anonymous), and no answer or a refusal fails the job with the server's reason: nothing on this
+    machine stands in for it.
+    :raises: RepositoryAccessError when the server refuses or gives no answer
     """
     url = (repository_url or "").strip()
-    clone_url = None
-    if is_ssh_address(url):
-        if not is_github_repository(url):
-            raise RepositoryAccessError(
-                "The repository {} is given as an ssh address, and the agent never uses ssh. Use its https address "
-                "instead (https://<host>/<owner>/<name>.git) and make sure the server has a credential for it if "
-                "it is private.".format(_address_without_password(url))
-            )
-        clone_url = github_https_address(url)
+    clone_url = https_address(url) if is_ssh_address(url) else None
     if not task_id or not wants_stored_credential(clone_url or url):
         return clone_url, None
-    res = request_git_token(session, task_id)
+    res, reason = _git_token_answer(session, task_id)
     if res is None:
-        raise RepositoryAccessError(
-            repository_access_message(url, "the server refused or did not answer the request for its credential")
-        )
+        raise RepositoryAccessError(repository_access_message(url, reason))
     credential = git_credential_from_answer(res)
     answer_url = (res.response_data or {}).get("url")
     return (answer_url or clone_url), credential
