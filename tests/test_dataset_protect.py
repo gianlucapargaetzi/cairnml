@@ -81,9 +81,19 @@ def source(tmp_path):
     return data
 
 
+@pytest.fixture(autouse=True)
+def reached_through_the_local_server(tmp_path, monkeypatch):
+    """The address of the new repository is a github.com one; git reaches it through the local bare repository."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{tmp_path / 'server'}/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://github.com/")
+    monkeypatch.setattr("cairnml.datasets.repo.git_token", lambda url, level="read": None)  # no server in this test
+
+
 def create(tmp_path, origin, source, **kwargs):
     return DatasetRepo.create(
-        tmp_path / "local", "cars", source, storage="lfs", create_remote=lambda name, private: str(origin),
+        tmp_path / "local", "cars", source, storage="lfs",
+        create_remote=lambda name, private: "https://github.com/acme/cars.git",
         register=lambda url, credential=None: None, **kwargs
     )
 
@@ -96,7 +106,7 @@ def test_create_protects_main_at_once_with_pull_requests_and_no_required_check(t
     result = create(tmp_path, origin, source)
     assert result["protection"] == {"ok": True, "problem": None}
     (put,) = protection_calls(fake_gh)
-    assert put["args"][:4] == ["api", "-X", "PUT", "repos/acme/cars/branches/main/protection"]
+    assert put["args"][:6] == ["api", "--hostname", "github.com", "-X", "PUT", "repos/acme/cars/branches/main/protection"]
     body = json.loads(put["body"])
     assert body["required_status_checks"] is None
     assert body["required_pull_request_reviews"]["required_approving_review_count"] == 0

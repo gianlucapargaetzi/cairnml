@@ -108,7 +108,9 @@ class Git:
         return self.run("rev-parse", "--verify", "-q", "HEAD", check=False) or None
 
     def remote_url(self, name: str = "origin") -> Optional[str]:
-        return self.run("remote", "get-url", name, check=False) or None
+        """The address of a remote as it was written (``git remote get-url`` would show it after the person's own
+        ``insteadOf`` rewrites, which say how to reach the repository, not which one it is)."""
+        return self.run("config", "--get", f"remote.{name}.url", check=False) or None
 
     def porcelain(self) -> List[tuple]:
         """(index status, worktree status, path) for every changed or untracked path."""
