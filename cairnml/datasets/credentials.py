@@ -18,7 +18,7 @@ class StorageKeys:
     region: str
     bucket: str
     prefix: str
-    """ the bucket path of the dataset, bucket name first (dataset/<company>/<owner>/<name>): the remote is s3:// + this """
+    """ the bucket path of the dataset, bucket name first (dataset/<company>/@<host>/<owner>/<name>): the remote is s3:// + this """
     access_key: str
     secret_key: str = field(repr=False)
     session_token: str = field(repr=False)
@@ -57,10 +57,15 @@ def _session(session=None):
     return Task._get_default_session()
 
 
-def fetch_storage_keys(repository: str, level: str, session=None) -> StorageKeys:
+def fetch_storage_keys(
+    repository: Optional[str], level: str, session=None, address: Optional[str] = None
+) -> StorageKeys:
     """Short-lived keys for one dataset's prefix in the bucket, at ``level`` (``read`` or ``read_write``). They work
-    for DVC on that prefix only, and expire on their own. ``repository`` is owner/name on GitHub."""
-    result = _session(session).send(datachunks.DatasetCredentialsRequest(repository=repository, level=level))
+    for DVC on that prefix only, and expire on their own. ``address`` is the full address of the dataset repository, on
+    any host and in any spelling (the prefix of the keys has its host in it); ``repository`` is its ``owner/name``, which
+    the server uses only when it gets no address."""
+    request = datachunks.DatasetCredentialsRequest(level=level, repository=repository or None, address=address or None)
+    result = _session(session).send(request)
     if not result.ok():
         raise DatasetError(f"the server refused the storage keys for datasets: {_reason(result)}")
     data = result.response_data or {}

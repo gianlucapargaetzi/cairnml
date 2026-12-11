@@ -18,7 +18,7 @@ from .credentials import fetch_storage_keys, resolve_dataset
 from .dvcutil import Dvc
 from .errors import DatasetError
 from .gitutil import Git
-from .repo import DATA_DIR, DVC_FILE, github_name
+from .repo import DATA_DIR, DVC_FILE
 
 if TYPE_CHECKING:
     from .external import ExternalDataset
@@ -159,10 +159,10 @@ class Dataset:
             dvc.set_cache(cache.dvc_dir)
             url = dvc.remote_url()
             if url and url.startswith("s3://"):
-                name = github_name(repo)
-                if not name:
-                    raise DatasetError(f"cannot read the repository name from {repo}")
-                keys = fetch_storage_keys(repository=name, level="read")
+                address = parse(repo)
+                if address is None:
+                    raise DatasetError(f"cannot read the repository address from {repo}")
+                keys = fetch_storage_keys(repository=address.owner_and_name, address=repo, level="read")
                 dvc.set_credentials(keys.access_key, keys.secret_key, keys.session_token)
             if (checkout / DVC_FILE).exists():
                 try:

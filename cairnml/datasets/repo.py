@@ -63,12 +63,6 @@ jobs:
 """
 
 
-def github_name(url: str) -> Optional[str]:
-    """owner/name of a repository URL, from either the https or the ssh form (the host is not part of it)."""
-    address = parse(url)
-    return address.path if address else None
-
-
 def _gh_host_and_name(name: str) -> Tuple[Optional[str], str]:
     """(host, owner/name) of the name given to create: ``HOST/OWNER/NAME`` names the host (its first part has a dot),
     ``OWNER/NAME`` (or a bare name) leaves the host to the GitHub command line's default."""
@@ -253,21 +247,21 @@ class DatasetRepo:
             )
         if lfs and not self.git.lfs_available():
             raise DatasetError("git lfs is not installed: install it from https://git-lfs.com and run remote add again")
-        name = github_name(url)
+        address = parse(url)
         storage = "lfs" if lfs else "s3"
         keys = None
         if storage == "s3" and storage_url is None:
-            if not name:
-                raise DatasetError(f"cannot read the repository name from {url}")
+            if address is None:
+                raise DatasetError(f"cannot read the repository address from {url}")
         register(url, credential)
         if storage == "s3" and storage_url is None:
-            keys = self._keys(repository=name, level="read_write")
+            keys = self._keys(repository=address.owner_and_name, address=url, level="read_write")
 
         self.git.run("remote", "add", "origin", url)
         if lfs:
             self.git.lfs("install", "--local")
             self._write_attributes()
-            where = f"the GitHub LFS of {name or url}"
+            where = f"the GitHub LFS of {address.path if address else url}"
             added = [footprint.ATTRIBUTES_FILE]
         else:
             endpoint = region = None
@@ -818,10 +812,10 @@ class DatasetRepo:
         url = self.dvc.remote_url()
         if url and url.startswith("s3://"):
             origin = self.git.remote_url() or ""
-            name = github_name(origin)
-            if not name:
-                raise DatasetError(f"cannot read the repository name from {origin}")
-            keys = self._keys(repository=name, level="read_write")
+            address = parse(origin)
+            if address is None:
+                raise DatasetError(f"cannot read the repository address from {origin}")
+            keys = self._keys(repository=address.owner_and_name, address=origin, level="read_write")
             self.dvc.set_credentials(keys.access_key, keys.secret_key, keys.session_token)
 
     def _require_setup(self) -> None:

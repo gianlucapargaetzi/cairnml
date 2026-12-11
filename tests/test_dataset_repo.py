@@ -1003,8 +1003,28 @@ def test_remote_add_asks_for_keys_at_read_write_and_builds_the_remote_from_the_p
     repo.init()
     repo.remote_add(GITHUB_ORIGIN, register=lambda url, credential=None: None)
 
-    assert asked == [{"repository": "acme/cars", "level": "read_write"}]
+    assert asked == [{"repository": "acme/cars", "address": GITHUB_ORIGIN, "level": "read_write"}]
     assert repo.dvc.remote_url() == "s3://dataset/c1/acme/cars"
+
+
+def test_remote_add_asks_for_the_keys_of_an_enterprise_address_with_its_full_address(work, tmp_path, monkeypatch):
+    from cairnml.datasets.credentials import StorageKeys
+
+    reach_through(monkeypatch, tmp_path, "github.zhaw.ch")
+    asked = []
+
+    def keys(**kwargs):
+        asked.append(kwargs)
+        return StorageKeys(endpoint="http://store:9000", region="us-east-1", bucket="dataset",
+                           prefix="dataset/c1/@github.zhaw.ch/waep/cars", access_key="AK", secret_key="SK",
+                           session_token="ST", expires_at="later")
+
+    repo = DatasetRepo(work, keys=keys)
+    repo.init()
+    repo.remote_add("git@github.zhaw.ch:waep/cars.git", register=lambda url, credential=None: None)
+
+    assert asked == [{"repository": "waep/cars", "address": "git@github.zhaw.ch:waep/cars.git", "level": "read_write"}]
+    assert repo.dvc.remote_url() == "s3://dataset/c1/@github.zhaw.ch/waep/cars"
 
 
 def test_remote_add_warns_when_the_signed_in_person_cannot_reach_the_repository(work, origin, storage, monkeypatch):

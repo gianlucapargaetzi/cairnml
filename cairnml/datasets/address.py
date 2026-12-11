@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 SCHEMES = ("http", "https", "git", "ssh", "git+ssh", "ssh+git")
 CASE_INSENSITIVE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
 """ Hosts whose repository names are case-insensitive: two spellings of the case name one repository there """
-GITHUB_HOSTS = ("github.com", "www.github.com")
 
 _HOST = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 """ A host name with at least one dot (``localhost`` and a drive letter are not hosts of a remote) """
@@ -42,10 +41,6 @@ class RepoAddress:
     def url(self) -> str:
         """The https address the repository is cloned from."""
         return f"https://{self.host}/{self.path}"
-
-    @property
-    def is_github(self) -> bool:
-        return self.host == "github.com"
 
     @property
     def owner_and_name(self) -> Optional[str]:

@@ -70,6 +70,9 @@ def test_a_request_with_fields_sends_only_those_fields():
         "repository": "o/r",
         "level": "read",
     }
+    assert services.datachunks.DatasetCredentialsRequest(
+        level="read", repository="o/r", address="https://github.zhaw.ch/o/r"
+    ).to_dict() == {"level": "read", "repository": "o/r", "address": "https://github.zhaw.ch/o/r"}
 
 
 # Hand-written callers: the bodies they send, pinned before they are built from the generated classes.
