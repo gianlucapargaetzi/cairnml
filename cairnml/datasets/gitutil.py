@@ -27,14 +27,14 @@ def _add_config(env: Dict[str, str], key: str, value: str) -> None:
     env[f"GIT_CONFIG_VALUE_{index}"] = value
 
 
-def _env(token: Optional[str] = None, username: Optional[str] = None, own_login: bool = True) -> Dict[str, str]:
+def _env(token: Optional[str] = None, username: Optional[str] = None) -> Dict[str, str]:
     """The environment of one git command.
 
     The token travels as git configuration in the environment (GIT_CONFIG_COUNT and its keys), not as a ``-c`` option,
     so it does not show up in the command line that other users of the machine can read with ``ps``. It is sent with the
-    user name the server gave for it (``x-access-token`` when it gave none). Without a token and with ``own_login`` False,
-    the person's own git credential helpers are switched off for the command: it reads anonymously or fails, and never
-    uses a login of the person that nobody assigned.
+    user name the server gave for it (``x-access-token`` when it gave none). Without a token, the person's own git
+    credential helpers are switched off for the command: it reads anonymously or fails, and never uses a login of the
+    person that nobody assigned.
     """
     env = dict(os.environ)
     # Never block on a prompt: a missing credential is an error to report, not a question to ask.
@@ -42,7 +42,7 @@ def _env(token: Optional[str] = None, username: Optional[str] = None, own_login:
     if token:
         basic = base64.b64encode(f"{username or DEFAULT_USERNAME}:{token}".encode()).decode()
         _add_config(env, "http.extraheader", f"Authorization: Basic {basic}")
-    elif not own_login:
+    else:
         _add_config(env, "credential.helper", "")
     return env
 
@@ -52,8 +52,8 @@ class Git:
 
     ``token`` is the Git token the server issued, sent with ``username`` (the user name the server named for it). It is
     sent as an HTTP header for the one command (through the environment of that command), never stored in the
-    repository's configuration, the remote URL or the command line. With ``own_login`` False and no token, the person's
-    own credential helpers are not used (see ``_env``).
+    repository's configuration, the remote URL or the command line. Without a token the person's own credential helpers
+    are not used either (see ``_env``).
     """
 
     def __init__(
@@ -62,16 +62,14 @@ class Git:
         token: Optional[str] = None,
         bare: bool = False,
         username: Optional[str] = None,
-        own_login: bool = True,
     ) -> None:
         self.path = Path(path)
         self.token = token
         self.username = username
-        self.own_login = own_login
         self.bare = bare
 
     def _env(self) -> Dict[str, str]:
-        return _env(self.token, self.username, self.own_login)
+        return _env(self.token, self.username)
 
     def _base(self) -> List[str]:
         return ["git"] + (["--git-dir", str(self.path)] if self.bare else ["-C", str(self.path)])
@@ -238,10 +236,9 @@ class Git:
         dest: Union[str, Path],
         token: Optional[str] = None,
         username: Optional[str] = None,
-        own_login: bool = True,
     ) -> "Git":
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
-        git = Git(dest, token=token, bare=True, username=username, own_login=own_login)
+        git = Git(dest, token=token, bare=True, username=username)
         try:
             result = process.run(
                 ["git", "clone", "-q", "--bare", url, str(dest)], env=git._env(), timeout=process.transfer_timeout()

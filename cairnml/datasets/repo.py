@@ -527,7 +527,6 @@ class DatasetRepo:
             self.path,
             token=token.token if token else None,
             username=token.username if token else None,
-            own_login=False,
         )
 
     def _open_pull_request(self, branch: str, base: str) -> Dict[str, Any]:
@@ -571,7 +570,11 @@ class DatasetRepo:
         origin = self._origin()
         if origin is None:
             return None
-        return f"{origin.url}/compare/{self.git.default_branch()}...{branch}?expand=1"
+        try:
+            default = self._reader(origin).default_branch()
+        except DatasetError:  # the server refused a token: the usual name stands in, as when origin cannot be read
+            default = "main"
+        return f"{origin.url}/compare/{default}...{branch}?expand=1"
 
     # doctor
 
@@ -633,7 +636,11 @@ class DatasetRepo:
             else "missing or from another version: run cairnml dataset check, then commit the change",
         )
 
-        reader = self._reader(origin)
+        try:
+            reader = self._reader(origin)
+        except DatasetError as exc:
+            check("default branch", False, f"cannot read origin: {exc}")
+            return checks
         heads, unreadable = reader.remote_heads_or_error()
         if unreadable:
             check(
@@ -741,17 +748,13 @@ class DatasetRepo:
         return True, f"the server lists {repo} as a dataset you can read"
 
     def _reader(self, origin: RepoAddress) -> Git:
-        """A git that reads origin with the token the server issues for it (None when it needs none or the person is not
-        signed in), never with the person's own login."""
-        try:
-            token = git_token(origin.url, "read")
-        except DatasetError:
-            token = None
+        """A git that reads origin with the token the server issues for it (none when it needs none or the person is not
+        signed in), never with the person's own login. Raises DatasetError with the server's reason when it refuses."""
+        token = git_token(origin.url, "read")
         return Git(
             self.path,
             token=token.token if token else None,
             username=token.username if token else None,
-            own_login=False,
         )
 
     def _gh_api(self, host: str, path: str) -> Tuple[Optional[Dict[str, Any]], str]:

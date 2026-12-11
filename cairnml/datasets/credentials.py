@@ -18,7 +18,7 @@ class StorageKeys:
     region: str
     bucket: str
     prefix: str
-    """ the bucket path of the dataset, bucket name first (dataset/<company>/@<host>/<owner>/<name>): the remote is s3:// + this """
+    """ the bucket path, bucket name first (dataset/<company>/@<host>/<owner>/<name>): the remote is s3:// + this """
     access_key: str
     secret_key: str = field(repr=False)
     session_token: str = field(repr=False)

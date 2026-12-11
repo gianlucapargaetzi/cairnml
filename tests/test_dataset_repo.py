@@ -676,7 +676,7 @@ def test_a_push_to_github_uses_the_servers_write_token_for_that_repository(linke
     assert asked == [("https://github.com/acme/cars.git", "read_write")]
     assert pusher.token == "write-token"
     assert pusher.username == "app-user"
-    assert pusher.own_login is False
+    assert "credential.helper" not in pusher._env().values()  # the server's token is sent, nothing else is involved
 
 
 def test_a_push_to_an_enterprise_host_asks_the_server_for_its_token_too(linked, monkeypatch):
@@ -708,7 +708,7 @@ def test_a_push_to_a_remote_that_is_not_a_hosted_repository_asks_the_server_for_
     pusher = DatasetRepo(work)._push_git()
 
     assert pusher.token is None
-    assert pusher.own_login is False
+    assert "credential.helper" in pusher._env().values()  # the person's own credential helpers are off
 
 
 def test_a_refusal_to_add_the_new_repository_stops_the_create_with_the_reason(tmp_path):

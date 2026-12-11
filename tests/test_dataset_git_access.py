@@ -45,11 +45,16 @@ def test_git_sends_x_access_token_when_the_server_names_no_user():
     assert _basic(_env("tok", None)) == "x-access-token:tok"
 
 
-def test_the_person_s_git_helpers_are_off_only_when_asked_and_no_token_is_given():
-    off = _env(None, None, own_login=False)
-    assert "credential.helper" in off.values() and off[f"GIT_CONFIG_VALUE_{int(off['GIT_CONFIG_COUNT']) - 1}"] == ""
-    assert "GIT_CONFIG_COUNT" not in _env(None) or "credential.helper" not in _env(None).values()
-    assert "credential.helper" not in _env("tok", None, own_login=False).values()
+def _helper_off(env):
+    """True when the command's environment resets credential.helper (an empty value)."""
+    count = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    return any(env[f"GIT_CONFIG_KEY_{i}"] == "credential.helper" and env[f"GIT_CONFIG_VALUE_{i}"] == "" for i in range(count))
+
+
+def test_the_person_s_git_helpers_are_off_when_no_token_is_given_and_left_alone_when_one_is():
+    assert _helper_off(_env(None))
+    assert _helper_off(_env(None, "svc"))
+    assert not _helper_off(_env("tok", "svc"))
 
 
 def test_the_server_s_answer_gives_the_token_and_its_user_name():
@@ -148,10 +153,10 @@ def test_a_mirror_sends_the_user_name_and_keeps_the_person_s_login_out(tmp_path,
 
     git = _shared.mirror(DatasetCache(tmp_path / "cache", 10**9), "https://github.zhaw.ch/waep/cars", GitToken("T", "svc"))
 
-    assert _basic(seen["env"]) == "svc:T" and git.own_login is False
+    assert _basic(seen["env"]) == "svc:T" and git.username == "svc"
 
     _shared.mirror(DatasetCache(tmp_path / "cache2", 10**9), "https://github.zhaw.ch/waep/cars", None)
-    assert "credential.helper" in seen["env"].values()
+    assert _helper_off(seen["env"])
 
 
 def test_nothing_in_the_dataset_code_reads_another_login():

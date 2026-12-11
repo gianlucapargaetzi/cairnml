@@ -1,7 +1,7 @@
 """The identity of a git repository, whatever the spelling of its address.
 
-``https://github.com/Acme/Proj.git``, ``git@github.com:acme/proj``, ``ssh://git@github.com:22/acme/proj.git`` and
-``GIT://GitHub.com/ACME/proj/`` all name one repository, so they have one key. The key is the host and the path: the
+``https://github.com/Acme/Proj.git``, ``git@github.com:acme/proj``, ``ssh://git@github.com:22/acme/proj.git``
+and ``GIT://GitHub.com/ACME/proj/`` all name one repository, so they have one key. The key is the host and the path: the
 host in lower case without a user, a port or ``www.``; the path without a trailing ``.git`` or slashes, and in lower case
 on the hosts that ignore case (GitHub, GitLab, Bitbucket). The transport (https, ssh, git) and the port are not part of
 the identity: they say how to reach the repository, not which one it is.
@@ -93,8 +93,3 @@ def parse(address: Optional[str]) -> Optional[RepoAddress]:
     if host == "github.com" and len(segments) != 2:
         return None  # a page of the repository (tree/main, issues, ...), not its address
     return RepoAddress(host=host, path=path)
-
-
-def key_of(address: Optional[str]) -> Optional[str]:
-    parsed = parse(address)
-    return parsed.key if parsed else None

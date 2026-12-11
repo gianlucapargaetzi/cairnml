@@ -38,7 +38,7 @@ def clone_dataset(reference: str, path: Optional[str] = None, commit: Optional[s
         raise DatasetError(f"{target} exists and is not empty: choose another folder")
     target.parent.mkdir(parents=True, exist_ok=True)
     # the server's token, sent with the user name it names; the person's own login is not used
-    env = _env(answer.get("token"), answer.get("username"), own_login=False)
+    env = _env(answer.get("token"), answer.get("username"))
     try:
         result = process.run(
             ["git", "clone", "-q", repository, str(target)], env=env, timeout=process.transfer_timeout()

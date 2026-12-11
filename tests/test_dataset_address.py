@@ -3,7 +3,13 @@
 
 import pytest
 
-from cairnml.datasets.address import key_of, parse
+from cairnml.datasets.address import parse
+
+
+def key_of(address):
+    parsed = parse(address)
+    return parsed.key if parsed else None
+
 
 GITHUB = "github.com/acme/proj"
 

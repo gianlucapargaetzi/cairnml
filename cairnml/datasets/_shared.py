@@ -40,8 +40,8 @@ def mirror(cache: DatasetCache, repo: str, token: Optional[GitToken]) -> Git:
     directory = cache.repo_dir(repo)
     secret, username = (token.token, token.username) if token else (None, None)
     if directory.exists():
-        return Git(directory, token=secret, username=username, bare=True, own_login=False)
-    return Git.clone_bare(repo, directory, token=secret, username=username, own_login=False)
+        return Git(directory, token=secret, username=username, bare=True)
+    return Git.clone_bare(repo, directory, token=secret, username=username)
 
 
 def resolve_commit(git: Git, repo: str, commit: str) -> str:

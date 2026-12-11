@@ -154,3 +154,28 @@ def test_a_pull_request_is_opened_on_the_host_of_origin(gh, tmp_path):
 
     assert result["pull_request"] == "https://github.zhaw.ch/waep/cars/pull/1"
     assert all(call["env"]["GH_HOST"] == "github.zhaw.ch" for call in gh)
+
+
+def test_the_doctor_gives_the_servers_reason_when_it_refuses_a_token_for_origin(gh, tmp_path, monkeypatch):
+    def refused(url, level="read"):
+        raise DatasetError("the server refused a token for " + url + ": assign a credential first")
+
+    monkeypatch.setattr(repo_module, "git_token", refused)
+    repo = origin_repo(tmp_path, ENTERPRISE)
+
+    checks = {item["check"]: item for item in repo.doctor(list_datasets=lambda: [])}
+
+    assert checks["default branch"]["ok"] is False
+    assert "assign a credential first" in checks["default branch"]["message"]
+
+
+def test_the_compare_link_reads_the_default_branch_with_the_servers_token_and_never_the_persons_login(tmp_path, monkeypatch):
+    from cairnml.datasets.credentials import GitToken
+
+    monkeypatch.setattr(repo_module, "git_token", lambda url, level="read": GitToken("T", "svc"))
+    seen = []
+    monkeypatch.setattr(Git, "default_branch", lambda self: seen.append((self.token, self.username)) or "main")
+    repo = origin_repo(tmp_path, ENTERPRISE)
+
+    assert repo.compare_url("b").startswith("https://github.zhaw.ch/waep/cars/compare/main...b")
+    assert seen == [("T", "svc")]
