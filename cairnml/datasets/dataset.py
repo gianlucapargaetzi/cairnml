@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
 from . import footprint
+from .address import parse
 from ._shared import default_alias, git_token, mirror, record, resolve_commit
 from .cache import DatasetCache
 from .credentials import fetch_storage_keys, resolve_dataset
@@ -46,12 +47,8 @@ def _storage_of(checkout: Path) -> str:
 
 
 def _is_address(reference: str) -> bool:
-    # an address starts with its host: "github.com/owner/name", not a name that merely contains "github.com"
-    return (
-        "://" in reference
-        or reference.startswith("git@")
-        or reference.lower().startswith(("github.com/", "www.github.com/"))
-    )
+    # an address has a scheme, is the scp form, or starts with its host ("github.zhaw.ch/owner/name"): not a name
+    return "://" in reference or reference.startswith("git@") or parse(reference) is not None
 
 
 def _resolve_reference(reference: str):
@@ -71,7 +68,9 @@ def _resolve_reference(reference: str):
         raise DatasetError(f"no dataset {reference} that you can see")
     if "dataset" not in (found.get("roles") or []):
         raise DatasetError(f"{reference} is not a repository dataset: read it with get_external")
-    repo = reference if _is_address(reference) else found.get("url") or f"https://github.com/{found['path']}"
+    repo = reference if _is_address(reference) else found.get("url")
+    if not repo:
+        raise DatasetError(f"the server gave no address for {reference}")
     return repo, found.get("id"), found.get("reference") or None
 
 

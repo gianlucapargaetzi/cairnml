@@ -47,3 +47,27 @@ def test_a_name_the_server_does_not_know_is_an_error(monkeypatch):
     monkeypatch.setattr(dataset_module, "resolve_dataset", lambda reference, task=None: {})
     with pytest.raises(DatasetError, match="no dataset unknown"):
         dataset_module._resolve_reference("unknown")
+
+
+def test_a_server_answer_without_an_address_is_an_error_and_no_address_is_made_up(monkeypatch):
+    monkeypatch.setattr(
+        dataset_module, "resolve_dataset", lambda reference, task=None: {"id": "d1", "roles": ["dataset"], "path": "acme/cars"}
+    )
+    with pytest.raises(DatasetError, match="the server gave no address for cars"):
+        dataset_module._resolve_reference("cars")
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["github.zhaw.ch/waep/cars", "git.example.org/team/cars", "github.com/acme/cars", "git@github.zhaw.ch:waep/cars.git"],
+)
+def test_an_address_on_any_host_is_read_by_its_address(monkeypatch, reference):
+    monkeypatch.setattr(dataset_module, "resolve_dataset", lambda reference, task=None: {})
+    assert dataset_module._resolve_reference(reference) == (reference, None, None)
+
+
+@pytest.mark.parametrize("name", ["cars", "cars.v2", "acme/cars", "cars.v2/data"])
+def test_a_name_is_not_an_address(monkeypatch, name):
+    monkeypatch.setattr(dataset_module, "resolve_dataset", lambda reference, task=None: {})
+    with pytest.raises(DatasetError, match="no dataset"):
+        dataset_module._resolve_reference(name)
