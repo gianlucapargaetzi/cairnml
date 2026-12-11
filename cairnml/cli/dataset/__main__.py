@@ -55,7 +55,7 @@ def do_clone(args: argparse.Namespace) -> None:
 
 def do_create(args: argparse.Namespace) -> None:
     result = DatasetRepo.create(
-        args.path or args.name,
+        args.path or args.name.rstrip("/").rsplit("/", 1)[-1],
         args.name,
         args.source,
         private=not args.public,
@@ -214,13 +214,18 @@ def cli(argv: Optional[List[str]] = None) -> int:
     command("add", do_add, "record the current state of data/, including deleted files")
     command("check", do_check, "check the data in its declared format and write the footprint")
 
-    remote = sub.add_parser("remote", help="connect the dataset to its GitHub repository and choose its storage")
+    remote = sub.add_parser(
+        "remote",
+        help="connect the dataset to its repository (on GitHub or a GitHub Enterprise server) and choose its storage",
+    )
     remote_sub = remote.add_subparsers(dest="remote_command", required=True)
     remote_add = remote_sub.add_parser(
         "add", help="make the repository the origin, choose the storage, register it with the server (once)"
     )
     remote_add.set_defaults(func=do_remote_add)
-    remote_add.add_argument("url", help="URL of the GitHub repository, already created")
+    remote_add.add_argument(
+        "url", help="URL of the repository, already created, for example https://github.example.org/owner/name"
+    )
     remote_add.add_argument(
         "--lfs",
         action="store_true",
@@ -249,12 +254,18 @@ def cli(argv: Optional[List[str]] = None) -> int:
     get.add_argument("repo", help="URL of the dataset repository")
     get.add_argument("commit", help="commit, branch or tag")
     create = sub.add_parser(
-        "create", help="create the GitHub repository, copy the files in, check, commit and push, in one call"
+        "create", help="create the repository on GitHub, copy the files in, check, commit and push, in one call"
     )
     create.set_defaults(func=do_create)
-    create.add_argument("name", help="name of the new GitHub repository")
+    create.add_argument(
+        "name",
+        help="name of the new repository: OWNER/NAME on the host the GitHub command line uses by default, "
+        "HOST/OWNER/NAME on another host (for example github.example.org/owner/name)",
+    )
     create.add_argument("--from", dest="source", required=True, help="folder that holds the dataset files")
-    create.add_argument("--path", help="local folder for the repository (default: the name, in this folder)")
+    create.add_argument(
+        "--path", help="local folder for the repository (default: the repository's name, in this folder)"
+    )
     create.add_argument("--public", action="store_true", help="make the repository public (default: private)")
     create.add_argument(
         "--credential",

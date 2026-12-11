@@ -6,7 +6,7 @@ import re
 from typing import NamedTuple, Optional
 
 from .errors import DatasetError
-from ..backend_api.services import datachunks, devices, repositories, user_access
+from ..backend_api.services import datachunks, devices, git_credentials, repositories, user_access
 from ..backend_api.session.defs import MissingConfigError
 from ..backend_api.session.session import NotSignedInError
 from ..backend_config.errors import ConfigurationError
@@ -233,6 +233,17 @@ def list_credentials(session=None) -> list:
     if not result.ok():
         raise DatasetError(f"the server did not list the credentials: {_reason(result)}")
     return (result.response_data or {}).get("credentials") or []
+
+
+def add_company_token(host: str, username: str, secret: str, path: Optional[str] = None, session=None) -> None:
+    """Creates a company Git token credential (git_credentials.set; the admin only): a user name and a secret for ``host``,
+    and optionally a ``path`` prefix on it. Host and path only label what the token is for: every user may then assign it to
+    their own repositories, and nothing picks it by host. The secret is stored encrypted and never returned."""
+    result = _person_request(
+        session, git_credentials.SetRequest(host=host, username=username, secret=secret, path=path or None)
+    )
+    if not result.ok():
+        raise DatasetError(f"the server refused to store the Git token for {host}: {_reason(result)}")
 
 
 def fetch_repository_list(session=None) -> list:

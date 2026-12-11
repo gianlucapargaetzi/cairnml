@@ -28,15 +28,17 @@ A repository is a dataset when its root holds `dataset.yaml` at the commit you r
 The shortest way is one command. It creates a private repository on GitHub with the GitHub command line (`gh`, logged in with `gh auth login`), copies the files in, checks them, commits and pushes:
 
 ```bash
-cairnml dataset create cars-data --from /path/to/measurements --storage lfs
+cairnml dataset create acme/cars-data --from /path/to/measurements --storage lfs
 cairnml dataset doctor                   # once: check the GitHub settings
 ```
 
-`--public` makes the repository public, `--path` chooses the local folder (default: the name), and `--adapter` and `--registry` say how the data is read (see below). With `--adapter local`, the `adapter.py` in the `--from` folder goes to the top of the repository and the other files go to `data/`. If the check fails, the command stops with a message: fix the data and run `cairnml dataset commit` and `cairnml dataset push` in that folder.
+On a GitHub Enterprise server (or any host other than the one `gh` uses by default), put the host in front of the name and log in to it first: `gh auth login --hostname github.example.org`, then `cairnml dataset create github.example.org/acme/cars-data ...`. `gh` is then run for that host, and so are the checks of `doctor` and the branch protection.
+
+`--public` makes the repository public, `--path` chooses the local folder (default: the repository's name), and `--adapter` and `--registry` say how the data is read (see below). With `--adapter local`, the `adapter.py` in the `--from` folder goes to the top of the repository and the other files go to `data/`. If the check fails, the command stops with a message: fix the data and run `cairnml dataset commit` and `cairnml dataset push` in that folder.
 
 Right after the first push, `create` protects the default branch: pull requests are required (no approvals needed, and administrators are not held to them), and force pushes and deletions are blocked. This needs **administration rights on the repository**. Without them, `create` still publishes the repository and warns which permission is missing. Pass `--no-protect` to skip the step and protect the branch yourself, as `cairnml dataset doctor` describes.
 
-To set a dataset up by hand, create an empty repository on GitHub, then, in a new folder:
+To set a dataset up by hand, create an empty repository on GitHub (or your GitHub Enterprise server), then, in a new folder:
 
 ```bash
 cairnml dataset init --adapter local     # a git repository, and how data/ is read. No remote and no storage yet
@@ -53,13 +55,13 @@ cairnml dataset push                     # send the files, then the commit, as a
 
 ### Credentials
 
-A dataset is read with the credential it was added with, and with no other. The credential is one of your own GitHub Apps, or the company's GitHub App:
+A dataset is read with the credential it was added with, and with no other: nothing is chosen for you by host or by name. The credential is one of your own GitHub Apps or tokens, or a company credential that an admin created (`cairnml credential add-token`, below). A GitHub Enterprise server is no different from github.com: assign the credential to the repository:
 
 ```bash
 cairnml credential list                  # the id, type, name, scope (yours or company), owner and state of each
 ```
 
-- `remote add --credential <id>` (and `create --credential <id>`) gives the credential the server reads the dataset with. It checks that the repository can be reached with it; if not, it prints a warning, not an error. Choose another credential, or install your organisation's GitHub App on the repository (see Access).
+- `remote add --credential <id>` (and `create --credential <id>`) gives the credential the server reads the dataset with. It checks that the repository can be reached with it; if not, it prints a warning, not an error. Choose another credential, or install the GitHub App on the repository (see Access).
 - A dataset with **no credential is public**. If the repository is private and has none, `remote add` warns, and the dataset cannot be read until one is added.
 - `cairnml dataset add-credential <id>` sets the credential later. Its owner or an admin may do it. With no id it makes the dataset public. The web app cannot set it yet.
 - A job reads a dataset with the dataset's own credential, and no other, and only when the person who queued the job can see the dataset or its project holds it through an allocation. Project grants on credentials do not apply to datasets.
@@ -253,10 +255,10 @@ On an agent, mount the cache into the job containers, so it survives between job
 
 ## Access
 
-GitHub is reached through a GitHub App only. The organisation that runs CairnML generates its own App once; it is not shared between organisations. A private repository is read with the App that is attached to it (the company's, or your own), and the App must be installed on every repository that jobs or agents read, including each dataset repository.
+GitHub (and a GitHub Enterprise server) is reached through a GitHub App or a Git token credential. The organisation that runs CairnML generates its own App once; it is not shared between organisations. A private repository is read with the App that is attached to it (the company's, or your own), and the App must be installed on every repository that jobs or agents read, including each dataset repository.
 
 - A **public repository** is read over https with no token: no login and no GitHub App. An attached App only lifts the GitHub rate limit.
-- A **private repository** needs the GitHub App. Outside a job, your own git login is used; inside a job, the agent gets a read-only token that the server makes with the credential the dataset holds, not with any access shared with the project.
+- A **private repository** needs a credential assigned to it. The token always comes from the server, on any host, with the user name the server names for it; your own git login and your own credential helpers are never used. Inside a job, the agent gets a read-only token that the server makes with the credential the dataset holds, not with any access shared with the project. Without a CairnML login, a read goes on without a token (a public repository works, a private one fails).
 - A dataset in **LFS** needs only git and git-lfs, so a public one needs no login at all.
 - A dataset in **S3** gets short-lived storage keys from the server, so no access key is stored on your machine. Reading it needs a CairnML login, even when its repository is public.
 

@@ -4,7 +4,7 @@
     cairnml doctor             check this machine's setup, one line per check
     cairnml dataset ...        versioned datasets on git and DVC (cairnml dataset list shows the ones you see)
     cairnml repository ...     code repositories, datasets and registries: list, add, assign a credential, share, link
-    cairnml credential list    the credentials you can use for repositories
+    cairnml credential ...     list the credentials you can use for repositories; add-token (admin) creates a company Git token
     cairnml import prepare     package a training run folder as a ZIP for import
 
 Each subcommand is the tool it names; this module only hands it the rest of the command line.
@@ -26,7 +26,11 @@ COMMANDS = {
     ),
     "devices": ("cairnml.cli.devices", "devices_main", "list or revoke the devices enrolled under your sign-in"),
     "dataset": ("cairnml.cli.dataset.__main__", "main", "versioned datasets on git and DVC"),
-    "credential": ("cairnml.cli.credential.__main__", "main", "list the credentials you can use for repositories"),
+    "credential": (
+        "cairnml.cli.credential.__main__",
+        "main",
+        "list the credentials you can use; add-token (admin) creates a company Git token",
+    ),
     "repository": (
         "cairnml.cli.repository.__main__",
         "main",
