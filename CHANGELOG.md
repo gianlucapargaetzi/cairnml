@@ -9,6 +9,7 @@ Works with server release 0.1.0 (API 2.41) and later.
 
 - cairnml init writes only the enrolment's settings to the configuration file, not a copy of the packaged defaults, so an upgrade changes the defaults; cairnml doctor warns about a file an older version wrote with the copy and names the step to remove it.
 - A process forked by Task.init, such as the resource monitor, no longer sends its requests on the parent's keep-alive connections, so a response could reach the wrong request (models.create received the body of tasks.get_by_id).
+- Task.execute_remotely no longer ends in a traceback or says that the job continues remotely when the server does not accept it (a repository the GitHub App is not installed on, a commit that is not pushed, a private repository without an assigned credential). It prints the server's reason and the task's page, and the process exits with status 1; a caller that passes exit_process=False gets the reason in an exception.
 - HyperParameterOptimizer.stop() called after wait() no longer waits for the reporter's next report period (5 minutes by default); it returns at once.
 - The dvc next to the Python interpreter is used first, then the one on the PATH; when neither has one, the error names both places searched.
 - cairnml-agent doctor words its GitHub warning as a fact (the server has no company GitHub App) and says it is moot when the project owner has a credential, instead of telling every user to add one.
