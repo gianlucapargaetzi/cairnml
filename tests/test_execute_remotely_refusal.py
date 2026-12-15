@@ -78,6 +78,7 @@ def run(monkeypatch):
         fake = FakeTask()
         monkeypatch.setattr(Task, "clone", classmethod(lambda cls, *a, **k: fake))
         lines.clear()
+        exits.clear()
         error = None
         try:
             fake.execute_remotely(queue_name="q", **{"clone": False, **kwargs})
@@ -131,3 +132,11 @@ def test_a_caller_that_does_not_exit_gets_the_reason_in_an_exception(run):
     assert seen.exits == []
     seen = run(refused, clone=True, exit_process=False)
     assert isinstance(seen.error, SendError)
+
+
+def test_a_cloned_run_that_is_refused_exits_with_the_reason_too(run):
+    seen = run(refused, clone=True)
+    assert seen.error is None and seen.exits == [1]
+    assert REASON in seen.text and "Switching to remote execution" not in seen.text
+    seen = run(failed_not_queued, clone=True)
+    assert seen.error is None and seen.exits == [1] and REASON in seen.text

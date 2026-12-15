@@ -3633,12 +3633,14 @@ class Task(_Task):
                 if not exit_process:
                     raise
                 self._leave_refused(task, _refusal_reason(ex))
+                return None  # unreachable once the process has left; keeps a stubbed exit from reading ``response``
             if getattr(response, "queued", 1) == 0:
                 # the server took the call but did not queue the task: it lists it as failed, with the reason
                 reason = self._failed_reason_of(task)
                 if not exit_process:
                     raise RuntimeError(reason)
                 self._leave_refused(task, reason)
+                return None
             LoggerRoot.get_base_logger().warning(
                 f"Switching to remote execution, output log page {task.get_output_log_web_page()}"
             )
@@ -3672,7 +3674,7 @@ class Task(_Task):
     def _leave_refused(task: "Task", reason: str) -> None:
         """Say once why the job was not accepted, with the task's page, and leave the process with a failure status."""
         LoggerRoot.get_base_logger().error(
-            f"CairnML could not queue the job: {reason}\nThe task is listed as failed: {task.get_output_log_web_page()}"
+            f"CairnML could not queue the job: {reason}\nTask page: {task.get_output_log_web_page()}"
         )
         leave_process(1)
 
