@@ -472,8 +472,8 @@ _GIT_ENV_BLOCKED = frozenset(
     }
 )
 _GIT_ENV_BLOCKED_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
-# ssh is never used for a job's repository: an address in ssh form is refused (see resolve_git_clone), and a
-# submodule or redirect that asks for it fails here
+# ssh is never used for a job's repository: an address in ssh form is made https (see resolve_git_clone), and a
+# submodule or redirect that asks for ssh fails here
 _REFUSING_SSH_COMMAND = "false"
 
 _agent_gitconfig_file = None
@@ -885,8 +885,9 @@ def wants_stored_credential(repository_url):
     """
     Whether the agent asks the server for a Git credential for this repository URL. GitHub is always asked, in
     any form of address (the server answers with the GitHub App or the stored credential). Any other host is
-    asked only over HTTPS, so a credential is never sent in clear text; over other schemes (ssh, plain http,
-    git://) the repository is read without a credential, and an ssh address is refused (see resolve_git_clone).
+    asked only over HTTPS, so a credential is never sent in clear text; over other schemes (plain http, git://) the
+    repository is read without a credential. An ssh-form address is made https first (see resolve_git_clone), so it is
+    asked as that https address.
     """
     if is_github_repository(repository_url):
         return True

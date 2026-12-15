@@ -145,7 +145,7 @@ The one credential a task carries itself is a password written in its own reposi
 | `CAIRNML_AGENT_GIT_CLONE_VERBOSE` | `false` | Show the output of `git clone`. |
 | `CAIRNML_AGENT_GIT_USE_MS_ENTRA_TOKEN` | `false` | Use a Microsoft Entra token for Git over HTTPS. |
 | `CAIRNML_AGENT_GIT_USE_AZURE_PAT` | `false` | Use an Azure DevOps personal access token for Git over HTTPS. |
-| `CAIRNML_AGENT_SSH_URL_REPLACEMENT_SCHEME` | unset | Removed. A GitHub address in ssh form is cloned over https; any other ssh address fails and asks for the https address. Ignored, and the agent warns when it is set. |
+| `CAIRNML_AGENT_SSH_URL_REPLACEMENT_SCHEME` | unset | Removed. An address in ssh form, on any host, is cloned over https with the token the server issues for it; the agent never uses ssh. Ignored, and the agent warns when it is set. |
 
 ## Kubernetes glue
 
