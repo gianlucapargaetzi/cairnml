@@ -147,6 +147,12 @@ DEFAULT_ENDPOINT_NAME = ""
 STATIC_ROUTES_REFUSED = "static routes are not supported by this server; remove static_route"
 
 
+def _refusal_reason(error: Exception) -> str:
+    """The server's own words for a refused call (a ``SendError`` carries the answer), else the error's text."""
+    meta = getattr(getattr(error, "result", None), "meta", None)
+    return getattr(meta, "result_msg", None) or str(error)
+
+
 class Task(_Task):
     """
     The ``Task`` class is a code template for a Task object which, together with its connected experiment components,
@@ -3620,11 +3626,21 @@ class Task(_Task):
         # enqueue ourselves
         if queue_name:
             try:
-                Task.enqueue(task, queue_id=queue_id)
+                response = Task.enqueue(task, queue_id=queue_id)
             except Exception as ex:
                 # the run was already stopped to be enqueued: it must not stay "aborted", it failed
                 self.mark_failed(status_reason="Could not be enqueued", status_message=str(ex))
-                raise
+                if not exit_process:
+                    raise
+                self._leave_refused(task, _refusal_reason(ex))
+                return None  # unreachable once the process has left; keeps a stubbed exit from reading ``response``
+            if getattr(response, "queued", 1) == 0:
+                # the server took the call but did not queue the task: it lists it as failed, with the reason
+                reason = self._failed_reason_of(task)
+                if not exit_process:
+                    raise RuntimeError(reason)
+                self._leave_refused(task, reason)
+                return None
             LoggerRoot.get_base_logger().warning(
                 f"Switching to remote execution, output log page {task.get_output_log_web_page()}"
             )
@@ -3643,6 +3659,24 @@ class Task(_Task):
             leave_process(0)
 
         return task
+
+    @staticmethod
+    def _failed_reason_of(task: "Task") -> str:
+        """Why the server did not queue the task: the status message it listed the task failed with."""
+        try:
+            task.reload()
+            data = task.data
+            return data.status_message or data.status_reason or "the server did not queue the task"
+        except Exception:
+            return "the server did not queue the task"
+
+    @staticmethod
+    def _leave_refused(task: "Task", reason: str) -> None:
+        """Say once why the job was not accepted, with the task's page, and leave the process with a failure status."""
+        LoggerRoot.get_base_logger().error(
+            f"CairnML could not queue the job: {reason}\nTask page: {task.get_output_log_web_page()}"
+        )
+        leave_process(1)
 
     def _find_queue_or_fail(self, queue_name: str) -> str:
         """The id of a queue. If the server has no such queue, mark this Task failed and raise."""
