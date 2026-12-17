@@ -145,6 +145,10 @@ if TYPE_CHECKING:
 TaskInstance = TypeVar("TaskInstance", bound="Task")
 DEFAULT_ENDPOINT_NAME = ""
 STATIC_ROUTES_REFUSED = "static routes are not supported by this server; remove static_route"
+OFFLINE_ENQUEUE_REFUSED = (
+    "Cannot enqueue a task in offline mode: there is no server to queue it on. "
+    "Run online, or upload the session with Task.import_offline_session and enqueue the imported task."
+)
 
 
 def _refusal_reason(error: Exception) -> str:
@@ -1868,6 +1872,8 @@ class Task(_Task):
         :param str queue_id: The ID of the queue. If not specified, then ``queue_name`` must be specified.
         :param bool force: If ``True``, reset the Task if necessary before enqueuing it
 
+        :raises UsageError: In offline mode: there is no server to queue the Task on.
+
         :return: An enqueue JSON response.
 
             .. code-block:: javascript
@@ -1897,6 +1903,8 @@ class Task(_Task):
               - ``execution.queue`` - The ID of the queue where the Task is enqueued. ``null`` indicates not enqueued.
 
         """
+        if cls.is_offline():
+            raise UsageError(OFFLINE_ENQUEUE_REFUSED)
         assert isinstance(task, (str, Task))
 
         # make sure we have wither name ot id
@@ -3574,6 +3582,8 @@ class Task(_Task):
           - ``True`` - Exit the process (exit(0)). Note: if ``clone==False``, then ``exit_process`` must be ``True``.
           - ``False`` - Do not exit the process.
 
+        :raises UsageError: In offline mode with a ``queue_name``: there is no server to queue the Task on.
+
         :return Task: return the task object of the newly generated remotely executing task
         """
         # do nothing, we are running remotely
@@ -3679,7 +3689,12 @@ class Task(_Task):
         leave_process(1)
 
     def _find_queue_or_fail(self, queue_name: str) -> str:
-        """The id of a queue. If the server has no such queue, mark this Task failed and raise."""
+        """The id of a queue. If the server has no such queue, mark this Task failed and raise.
+
+        In offline mode there is no server and no queue: raise before the server is asked or the Task is marked failed.
+        """
+        if Task.is_offline():
+            raise UsageError(OFFLINE_ENQUEUE_REFUSED)
         from .queues import unknown_queue_message
 
         session = self._get_default_session()
